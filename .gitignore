@@ -1,0 +1,6 @@
+/bin/
+/build/
+/example/output_*/
+__pycache__/
+*.py[cod]
+.venv/

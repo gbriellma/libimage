@@ -1,0 +1,4 @@
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# Encoding is one long computation; the idle task may starve during a run.
+CONFIG_ESP_TASK_WDT_INIT=n

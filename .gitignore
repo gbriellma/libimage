@@ -1,6 +1,13 @@
 /bin/
-/build/
+build/
 /example/output_*/
 __pycache__/
 *.py[cod]
 .venv/
+
+# ESP-IDF and PlatformIO
+.pio/
+sdkconfig
+sdkconfig.old
+sdkconfig.esp32
+sdkconfig.esp32s3

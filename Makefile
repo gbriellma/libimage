@@ -25,6 +25,8 @@ V4_BIN   = $(BIN_DIR)/test_frame_v4
 JFIF_SRC = tests/test_jfif.c
 JFIF_BIN = $(BIN_DIR)/test_jfif
 INTEROP_BIN = $(BIN_DIR)/test_libjpeg
+BENCH    = test_apps/esp32_bench
+REF_BIN  = $(BIN_DIR)/esp32_reference
 ESP_SRC  = tests/test_no_psram.c
 ESP_BIN  = $(BIN_DIR)/test_no_psram
 HEADERS  = $(wildcard include/*.h $(SRC_DIR)/*.h)
@@ -60,7 +62,7 @@ $(BIN_DIR)/example: example/example.c $(LIBRARY)
 $(BIN_DIR)/process_images: example/process_images.c $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 
-test: $(TEST_BIN) $(LIT_BIN) $(JFIF_BIN) $(V4_BIN) $(ESP_BIN)
+test: $(TEST_BIN) $(LIT_BIN) $(JFIF_BIN) $(V4_BIN) $(ESP_BIN) $(REF_BIN)
 
 # Build and run every test; stops at the first failing suite.
 check: test
@@ -69,6 +71,7 @@ check: test
 	./$(JFIF_BIN)
 	./$(V4_BIN)
 	./$(ESP_BIN)
+	./$(REF_BIN) --check
 
 $(TEST_BIN): $(TEST_SRC) $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
@@ -93,6 +96,14 @@ check-interop: $(INTEROP_BIN)
 $(INTEROP_BIN): tests/test_libjpeg.c $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -ljpeg -lm -o $@
 
+# Expected output of the ESP32 benchmark. Run after changing the encoder.
+esp32-reference: $(REF_BIN)
+	./$(REF_BIN) > $(BIN_DIR)/reference.h
+	mv $(BIN_DIR)/reference.h $(BENCH)/main/reference.h
+
+$(REF_BIN): $(BENCH)/reference.c $(wildcard $(BENCH)/main/*.h) $(LIBRARY)
+	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+
 # Compiles the library sources again, with the ESP code path enabled.
 $(ESP_BIN): $(ESP_SRC) $(LIB_SRCS) $(HEADERS) $(wildcard tests/esp_stub/*.h tests/esp_stub/freertos/*.h)
 	@mkdir -p $(BIN_DIR)
@@ -102,4 +113,4 @@ $(ESP_BIN): $(ESP_SRC) $(LIB_SRCS) $(HEADERS) $(wildcard tests/esp_stub/*.h test
 clean:
 	rm -rf $(BUILD_DIR) $(BIN_DIR)
 
-.PHONY: all clean test check check-interop shared examples
+.PHONY: all clean test check check-interop esp32-reference shared examples

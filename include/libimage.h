@@ -107,12 +107,39 @@ typedef struct {
     size_t stride;  /* bytes from one row to the next; 0 = contiguous rows */
 } limg_image_t;
 
-/* ======================== Compression parameters ======================== */
+/* ======================== Quality and quantization tables ========================
+ *
+ * The step of each coefficient is its table entry times a factor k: larger
+ * steps give smaller files and more loss. k is set in one of two ways:
+ *  - quality, from 1 to 100, on the scale that libjpeg made common;
+ *  - quality_factor, which is k itself, up to 32. The published experiments
+ *    use 0.1 to 0.8. */
+
+/* Base steps in row order, from 1 to 255. */
 typedef struct {
-    float quality_factor;           /* k > 0.0; experimental range: 0.1–0.8; max safe: 32.0 */
+    uint8_t luma[64];
+    uint8_t chroma[64];
+} limg_quant_tables_t;
+
+/* The k that corresponds to a quality from 1 to 100, or 0 outside that range.
+ * 50 gives k = 1, 75 gives 0.5 and 90 gives 0.2. */
+LIMG_API float limg_quality_to_factor(int quality);
+
+/* Tables of ITU-T T.81 Annex K, the default. A starting point for custom ones. */
+LIMG_API void limg_standard_tables(limg_quant_tables_t *tables);
+
+/* ======================== Compression parameters ========================
+ *
+ * Only the quality is required. Start from zeroed parameters, as in
+ * limg_params_t params = {.quality = 75}: zero means the default for every
+ * other field, including those of future versions. */
+typedef struct {
+    float quality_factor;           /* k, used when quality is 0 */
     limg_dct_method_t dct_method;
     limg_subsampling_t subsampling; /* chroma subsampling mode */
     uint32_t flags;                 /* LIMG_FLAG_* bitmask */
+    int quality;                    /* 1 to 100; overrides quality_factor */
+    const limg_quant_tables_t *tables; /* NULL = standard; only read during the call */
 } limg_params_t;
 
 /* ======================== Compressed data ======================== */
@@ -139,6 +166,9 @@ typedef struct {
     uint32_t idct_kernel_us;        /* output written by limg_decompress (not const) */
     uint32_t dct_kernel_calls;      /* Number of 8x8 forward transform calls */
     uint32_t idct_kernel_calls;     /* output written by limg_decompress (not const) */
+
+    int has_tables;                 /* nonzero if tables replaces the standard ones */
+    limg_quant_tables_t tables;
 } limg_compressed_t;
 
 /* ======================== Zigzag + RLE ======================== */

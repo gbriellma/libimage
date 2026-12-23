@@ -137,6 +137,64 @@ void limgi_apply_class_norm_correction(int32_t *quant_table, int j)
     }
 }
 
+/* ========== Quality and custom tables ========== */
+
+/* libjpeg scales by 5000 / quality percent below 50 and by 200 - 2 * quality
+ * above. Quality 1 would be k = 50; 32 is the largest supported. */
+float limg_quality_to_factor(int quality)
+{
+    if (quality < 1 || quality > 100) return 0.0f;
+    if (quality == 1) return 32.0f;
+    if (quality < 50) return 50.0f / (float)quality;
+    if (quality == 100) return 0.001f;      /* every step becomes 1 */
+    return (float)(200 - 2 * quality) / 100.0f;
+}
+
+void limg_standard_tables(limg_quant_tables_t *tables)
+{
+    if (!tables) return;
+    for (int i = 0; i < 64; i++) {
+        tables->luma[i] = (uint8_t)limgi_Q50_LUMA[i];
+        tables->chroma[i] = (uint8_t)limgi_Q50_CHROMA[i];
+    }
+}
+
+limg_error_t limgi_read_quality(const limg_params_t *params, float *k)
+{
+    *k = params->quality ? limg_quality_to_factor(params->quality) : params->quality_factor;
+    if (!limgi_valid_quality_factor(*k)) return LIMG_ERROR_INVALID_QUALITY;
+    if (params->tables)
+        for (int i = 0; i < 64; i++)
+            if (params->tables->luma[i] == 0 || params->tables->chroma[i] == 0)
+                return LIMG_ERROR_INVALID_QUALITY;
+    return LIMG_SUCCESS;
+}
+
+void limgi_base_steps(const limg_quant_tables_t *tables, int32_t base[2][64])
+{
+    for (int i = 0; i < 64; i++) {
+        base[0][i] = tables ? tables->luma[i] : limgi_Q50_LUMA[i];
+        base[1][i] = tables ? tables->chroma[i] : limgi_Q50_CHROMA[i];
+    }
+}
+
+void limgi_plain_steps(const limg_quant_tables_t *tables, float k, int32_t steps[2][64])
+{
+    int32_t base[2][64];
+    limgi_base_steps(tables, base);
+    for (int t = 0; t < 2; t++) limgi_scale_quant_table(base[t], k, steps[t]);
+}
+
+void limgi_kernel_steps(const limg_quant_tables_t *tables, float k, limg_dct_method_t method,
+                        int32_t steps[2][64])
+{
+    limgi_plain_steps(tables, k, steps);
+    for (int t = 0; t < 2; t++) {
+        if (method == LIMG_DCT_RDCT) limgi_apply_approx_norm_correction(steps[t]);
+        else limgi_apply_class_norm_correction(steps[t], limgi_method_to_class_j(method));
+    }
+}
+
 #define RECIPROCAL_BITS 31
 
 /* 2^31 / (q * norm_i * norm_j), rounded up. |coefficient| <= 2^15 keeps the

@@ -172,7 +172,7 @@ static void test_silveira_class_codec_smoke(void)
     for (int i = 0; i < 2; i++) {
         limg_compressed_t *comp = NULL;
         limg_image_t *recon = NULL;
-        limg_params_t params;
+        limg_params_t params = {0};
         limg_error_t err;
 
         params.quality_factor = 2.0f;
@@ -201,7 +201,7 @@ static void test_identity_gray_exact(void)
     limg_image_t *img = make_gray_pattern(19, 13);
     limg_compressed_t *comp = NULL;
     limg_image_t *recon = NULL;
-    limg_params_t params;
+    limg_params_t params = {0};
     limg_error_t err;
 
     CHECK(img != NULL, "allocate grayscale test image");
@@ -238,7 +238,7 @@ static void test_rgb_roundtrip_subsampling(limg_subsampling_t subsampling)
     limg_image_t *img = make_rgb_pattern(23, 17);
     limg_compressed_t *comp = NULL;
     limg_image_t *recon = NULL;
-    limg_params_t params;
+    limg_params_t params = {0};
     limg_error_t err;
     uint32_t expected_kernel_calls;
     double psnr;
@@ -286,7 +286,7 @@ static void test_skip_quantization_consistency(void)
 {
     limg_image_t *img = make_rgb_pattern(16, 16);
     limg_compressed_t *comp = NULL;
-    limg_params_t params;
+    limg_params_t params = {0};
     limg_error_t err;
     size_t coeff_count;
 
@@ -318,7 +318,7 @@ static void test_frame_roundtrip(void)
     limg_compressed_t *decoded = NULL;
     limg_compressed_t *decoded_payload = NULL;
     limg_image_t *recon = NULL;
-    limg_params_t params;
+    limg_params_t params = {0};
     limg_error_t err;
     int32_t frame_len;
     int32_t payload_len;
@@ -422,7 +422,7 @@ static void test_frame_rejects_invalid_inputs(void)
     limg_image_t *img = make_rgb_pattern(16, 16);
     limg_compressed_t *comp = NULL;
     limg_compressed_t *wrong_ctx = NULL;
-    limg_params_t params;
+    limg_params_t params = {0};
     limg_error_t err;
     int32_t frame_len;
     uint8_t *frame_buf = NULL;
@@ -492,7 +492,7 @@ static void test_invalid_parameter_validation(void)
 {
     limg_image_t *img = make_rgb_pattern(16, 16);
     limg_compressed_t *comp = NULL;
-    limg_params_t params;
+    limg_params_t params = {0};
     limg_error_t err;
 
     CHECK(img != NULL, "allocate RGB image for invalid-parameter tests");

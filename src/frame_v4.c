@@ -73,6 +73,7 @@ limg_error_t limg_frame_v4_encode(const limg_compressed_t *comp,
     if (!comp || !out || !length) return LIMG_ERROR_NULL_POINTER;
     *length = 0;
     if (!comp->y_quantized) return LIMG_ERROR_NULL_POINTER;
+    if (comp->has_tables) return LIMG_ERROR_UNSUPPORTED;
     error = validate(comp->width, comp->height, comp->quality_factor, comp->dct_method,
                      comp->colorspace, comp->subsampling, &luma, &chroma);
     if (error != LIMG_SUCCESS) return error;

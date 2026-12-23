@@ -119,10 +119,19 @@ void limgi_dequantize(const int32_t quant_block[64], const int32_t quant_table[6
 void limgi_legacy_quant_table(const int32_t base[64], float k, limg_dct_method_t method, int32_t output[64]);
 void limgi_scale_quant_table(const int32_t base_table[64], float k,
                        int32_t output[64]);
-
-
 void limgi_apply_approx_norm_correction(int32_t quant_table[64]);
 void limgi_apply_class_norm_correction(int32_t *quant_table, int j);
+
+/* Copies and checks the options that set the steps. */
+limg_error_t limgi_read_quality(const limg_params_t *params, float *k);
+
+/* Plain steps for luma [0] and chroma [1]. tables may be NULL. */
+void limgi_base_steps(const limg_quant_tables_t *tables, int32_t base[2][64]);
+void limgi_plain_steps(const limg_quant_tables_t *tables, float k, int32_t steps[2][64]);
+
+/* Steps that also undo the row norms of an approximate transform. */
+void limgi_kernel_steps(const limg_quant_tables_t *tables, float k, limg_dct_method_t method,
+                        int32_t steps[2][64]);
 
 /* Quantization by the exact step q * norm_i * norm_j, not rounded to an
  * integer, so that the levels match the plain q that a .jpg file declares. */

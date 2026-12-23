@@ -67,6 +67,8 @@ limg_error_t limg_compress(const limg_image_t *image,
     limg_subsampling_t subsamp;
     limg_colorspace_t colorspace;
     limgi_source_t source;
+    limg_error_t error;
+    float quality;
     size_t luma_elems, chroma_elems, luma_bytes, chroma_bytes;
 
     if (!image || !params || !compressed) return LIMG_ERROR_NULL_POINTER;
@@ -75,7 +77,8 @@ limg_error_t limg_compress(const limg_image_t *image,
     if (!limgi_valid_dct_method(params->dct_method)) return LIMG_ERROR_INVALID_METHOD;
     if (!limgi_valid_format(image->format)) return LIMG_ERROR_INVALID_COLORSPACE;
     if (!limgi_valid_subsampling(params->subsampling)) return LIMG_ERROR_INVALID_SUBSAMPLING;
-    if (!limgi_valid_quality_factor(params->quality_factor)) return LIMG_ERROR_INVALID_QUALITY;
+    error = limgi_read_quality(params, &quality);
+    if (error != LIMG_SUCCESS) return error;
 
     w = image->width;
     h = image->height;
@@ -114,7 +117,9 @@ limg_error_t limg_compress(const limg_image_t *image,
     limg_compressed_t *comp = *compressed;
     comp->width          = w;
     comp->height         = h;
-    comp->quality_factor = params->quality_factor;
+    comp->quality_factor = quality;
+    comp->has_tables     = params->tables != NULL;
+    if (params->tables) comp->tables = *params->tables;
     comp->dct_method     = params->dct_method;
     comp->colorspace     = colorspace;
     comp->subsampling    = subsamp;
@@ -152,19 +157,8 @@ limg_error_t limg_compress(const limg_image_t *image,
     /* Quantization tables are prepared once per frame, before the block loop.
      * For approximate DCTs, diagonal norm factors are absorbed here so the
      * RDCT/Silveira transform kernels remain multiplier-free. */
-    int32_t quant_luma[64], quant_chroma[64];
-    int class_j = limgi_method_to_class_j(params->dct_method);
-    limgi_scale_quant_table(limgi_Q50_LUMA, params->quality_factor, quant_luma);
-    limgi_scale_quant_table(limgi_Q50_CHROMA, params->quality_factor, quant_chroma);
-
-    if (params->dct_method == LIMG_DCT_RDCT) {
-        limgi_apply_approx_norm_correction(quant_luma);
-        limgi_apply_approx_norm_correction(quant_chroma);
-    } else if (class_j == 3 || class_j == 7) {
-        limgi_apply_class_norm_correction(quant_luma, class_j);
-        limgi_apply_class_norm_correction(quant_chroma, class_j);
-    }
-
+    int32_t steps[2][64];
+    limgi_kernel_steps(params->tables, quality, params->dct_method, steps);
 
     void (*dct_func)(const int32_t*, int32_t*) = limgi_forward_dct(params->dct_method);
 
@@ -180,7 +174,7 @@ limg_error_t limg_compress(const limg_image_t *image,
             codec_profile_dct_call(dct_func, block, dct_out, comp);
             if (keep_c) memcpy(&comp->y_coeffs[b * 64], dct_out, 64 * sizeof(int32_t));
             if (skip_q) memcpy(&comp->y_quantized[b * 64], dct_out, 64 * sizeof(int32_t));
-            else        limgi_quantize(dct_out, quant_luma, &comp->y_quantized[b * 64]);
+            else        limgi_quantize(dct_out, steps[0], &comp->y_quantized[b * 64]);
         }
     }
 
@@ -200,7 +194,7 @@ limg_error_t limg_compress(const limg_image_t *image,
             codec_profile_dct_call(dct_func, samples[p], dct_out, comp);
             if (keep_c) memcpy(&coeffs[p][b * 64], dct_out, sizeof(dct_out));
             if (skip_q) memcpy(&levels[p][b * 64], dct_out, sizeof(dct_out));
-            else        limgi_quantize(dct_out, quant_chroma, &levels[p][b * 64]);
+            else        limgi_quantize(dct_out, steps[1], &levels[p][b * 64]);
         }
     }
 
@@ -281,18 +275,9 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
 
     /* Same table preparation as encode. This belongs to dequant/setup, not
      * to the arithmetic cost of the approximate inverse DCT kernel. */
-    int32_t quant_luma[64], quant_chroma[64];
-    int class_j = limgi_method_to_class_j(compressed->dct_method);
-    limgi_scale_quant_table(limgi_Q50_LUMA, compressed->quality_factor, quant_luma);
-    limgi_scale_quant_table(limgi_Q50_CHROMA, compressed->quality_factor, quant_chroma);
-
-    if (compressed->dct_method == LIMG_DCT_RDCT) {
-        limgi_apply_approx_norm_correction(quant_luma);
-        limgi_apply_approx_norm_correction(quant_chroma);
-    } else if (class_j == 3 || class_j == 7) {
-        limgi_apply_class_norm_correction(quant_luma, class_j);
-        limgi_apply_class_norm_correction(quant_chroma, class_j);
-    }
+    const limg_quant_tables_t *tables = compressed->has_tables ? &compressed->tables : NULL;
+    int32_t steps[2][64];
+    limgi_kernel_steps(tables, compressed->quality_factor, compressed->dct_method, steps);
 
     void (*idct_func)(const int32_t*, int32_t*);
     switch (compressed->dct_method) {
@@ -305,8 +290,10 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
     }
 
     if (compressed->flags & LIMG_FLAG_LEGACY_DECODE) {
-        limgi_legacy_quant_table(limgi_Q50_LUMA, compressed->quality_factor, compressed->dct_method, quant_luma);
-        limgi_legacy_quant_table(limgi_Q50_CHROMA, compressed->quality_factor, compressed->dct_method, quant_chroma);
+        int32_t base[2][64];
+        limgi_base_steps(tables, base);
+        for (int t = 0; t < 2; t++)
+            limgi_legacy_quant_table(base[t], compressed->quality_factor, compressed->dct_method, steps[t]);
         if (compressed->dct_method == LIMG_DCT_LOEFFLER) idct_func = limgi_idct_loeffler_legacy_2d;
         if (compressed->dct_method == LIMG_DCT_MATRIX) idct_func = limgi_idct_matrix_legacy_2d;
         if (compressed->dct_method == LIMG_DCT_RDCT) idct_func = limgi_idct_rdct_legacy_2d;
@@ -315,7 +302,7 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
     }
 
     if (skip_q)
-        for (int i = 0; i < 64; i++) quant_luma[i] = quant_chroma[i] = 1;
+        for (int i = 0; i < 64; i++) steps[0][i] = steps[1][i] = 1;
 
     if (is_gray) {
         for (int32_t j = 0; j < by; j++) {
@@ -323,7 +310,7 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
                 CODEC_YIELD_EVERY(j * bx + i, 256);
                 int32_t b = j * bx + i;
                 int32_t y_block[64];
-                decode_block(idct_func, &compressed->y_quantized[b * 64], quant_luma, y_block, profile);
+                decode_block(idct_func, &compressed->y_quantized[b * 64], steps[0], y_block, profile);
                 limgi_write_block_to_gray(img->data, stride, w, h, i, j, y_block);
             }
         }
@@ -336,9 +323,9 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
                 CODEC_YIELD_EVERY(j * bx + i, 64);
                 int32_t b = j * bx + i;
                 int32_t y_block[64], cb_block[64], cr_block[64];
-                decode_block(idct_func, &compressed->y_quantized[b * 64], quant_luma, y_block, profile);
-                decode_block(idct_func, &compressed->cb_quantized[b * 64], quant_chroma, cb_block, profile);
-                decode_block(idct_func, &compressed->cr_quantized[b * 64], quant_chroma, cr_block, profile);
+                decode_block(idct_func, &compressed->y_quantized[b * 64], steps[0], y_block, profile);
+                decode_block(idct_func, &compressed->cb_quantized[b * 64], steps[1], cb_block, profile);
+                decode_block(idct_func, &compressed->cr_quantized[b * 64], steps[1], cr_block, profile);
                 limgi_write_block_to_rgb(img->data, stride, w, h, i, j, y_block, cb_block, cr_block);
             }
         }
@@ -349,8 +336,8 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
                 CODEC_YIELD_EVERY(mj * mcx + mi, 64);
                 int32_t cidx = mj * mcx + mi;
                 int32_t cb_raw[64], cr_raw[64];
-                decode_block(idct_func, &compressed->cb_quantized[cidx * 64], quant_chroma, cb_raw, profile);
-                decode_block(idct_func, &compressed->cr_quantized[cidx * 64], quant_chroma, cr_raw, profile);
+                decode_block(idct_func, &compressed->cb_quantized[cidx * 64], steps[1], cb_raw, profile);
+                decode_block(idct_func, &compressed->cr_quantized[cidx * 64], steps[1], cr_raw, profile);
                 int32_t cb_tl[64], cb_tr[64], cb_bl[64], cb_br[64];
                 int32_t cr_tl[64], cr_tr[64], cr_bl[64], cr_br[64];
                 limgi_upsample_chroma_420(cb_raw, cb_tl, cb_tr, cb_bl, cb_br);
@@ -365,7 +352,7 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
                     if (li >= bx || lj >= by) continue;
                     int32_t lb = lj * bx + li;
                     int32_t y_block[64];
-                    decode_block(idct_func, &compressed->y_quantized[lb * 64], quant_luma, y_block, profile);
+                    decode_block(idct_func, &compressed->y_quantized[lb * 64], steps[0], y_block, profile);
                     limgi_write_block_to_rgb(img->data, stride, w, h, li, lj, y_block, quad[q].cbu, quad[q].cru);
                 }
             }
@@ -377,8 +364,8 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
                 CODEC_YIELD_EVERY(j * mcx + mi, 256);
                 int32_t cidx = j * mcx + mi;
                 int32_t cb_raw[64], cr_raw[64];
-                decode_block(idct_func, &compressed->cb_quantized[cidx * 64], quant_chroma, cb_raw, profile);
-                decode_block(idct_func, &compressed->cr_quantized[cidx * 64], quant_chroma, cr_raw, profile);
+                decode_block(idct_func, &compressed->cb_quantized[cidx * 64], steps[1], cb_raw, profile);
+                decode_block(idct_func, &compressed->cr_quantized[cidx * 64], steps[1], cr_raw, profile);
                 int32_t cb_l[64], cb_r[64], cr_l[64], cr_r[64];
                 limgi_upsample_chroma_422(cb_raw, cb_l, cb_r);
                 limgi_upsample_chroma_422(cr_raw, cr_l, cr_r);
@@ -388,7 +375,7 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
                     if (li >= bx) continue;
                     int32_t lb = j * bx + li;
                     int32_t y_block[64];
-                    decode_block(idct_func, &compressed->y_quantized[lb * 64], quant_luma, y_block, profile);
+                    decode_block(idct_func, &compressed->y_quantized[lb * 64], steps[0], y_block, profile);
                     limgi_write_block_to_rgb(img->data, stride, w, h, li, j, y_block,
                                        side == 0 ? cb_l : cb_r, side == 0 ? cr_l : cr_r);
                 }

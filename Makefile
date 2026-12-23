@@ -24,6 +24,8 @@ V4_SRC   = tests/test_frame_v4.c
 V4_BIN   = $(BIN_DIR)/test_frame_v4
 FMT_SRC  = tests/test_formats.c
 FMT_BIN  = $(BIN_DIR)/test_formats
+OPT_SRC  = tests/test_options.c
+OPT_BIN  = $(BIN_DIR)/test_options
 JFIF_SRC = tests/test_jfif.c
 JFIF_BIN = $(BIN_DIR)/test_jfif
 INTEROP_BIN = $(BIN_DIR)/test_libjpeg
@@ -64,7 +66,7 @@ $(BIN_DIR)/example: example/example.c $(LIBRARY)
 $(BIN_DIR)/process_images: example/process_images.c $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 
-test: $(TEST_BIN) $(LIT_BIN) $(JFIF_BIN) $(FMT_BIN) $(V4_BIN) $(ESP_BIN) $(REF_BIN)
+test: $(TEST_BIN) $(LIT_BIN) $(JFIF_BIN) $(FMT_BIN) $(OPT_BIN) $(V4_BIN) $(ESP_BIN) $(REF_BIN)
 
 # Build and run every test; stops at the first failing suite.
 check: test check-symbols
@@ -72,6 +74,7 @@ check: test check-symbols
 	./$(LIT_BIN)
 	./$(JFIF_BIN)
 	./$(FMT_BIN)
+	./$(OPT_BIN)
 	./$(V4_BIN)
 	./$(ESP_BIN)
 	./$(REF_BIN) --check
@@ -89,6 +92,10 @@ $(JFIF_BIN): $(JFIF_SRC) $(LIBRARY)
 	@echo "  Test compiled: $@"
 
 $(FMT_BIN): $(FMT_SRC) $(LIBRARY)
+	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	@echo "  Test compiled: $@"
+
+$(OPT_BIN): $(OPT_SRC) $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 	@echo "  Test compiled: $@"
 

@@ -311,6 +311,8 @@ limg_error_t limg_stream_open(int32_t width, int32_t height, limg_format_t forma
 {
     int32_t quant[2][64];
     limg_stream_t *s;
+    limg_error_t error;
+    float quality;
 
     if (!stream) return LIMG_ERROR_NULL_POINTER;
     *stream = NULL;
@@ -321,7 +323,8 @@ limg_error_t limg_stream_open(int32_t width, int32_t height, limg_format_t forma
     if (!limgi_valid_dct_method(params->dct_method) || params->dct_method == LIMG_DCT_IDENTITY)
         return LIMG_ERROR_INVALID_METHOD;
     if (!limgi_valid_subsampling(params->subsampling)) return LIMG_ERROR_INVALID_SUBSAMPLING;
-    if (!limgi_valid_quality_factor(params->quality_factor)) return LIMG_ERROR_INVALID_QUALITY;
+    error = limgi_read_quality(params, &quality);
+    if (error != LIMG_SUCCESS) return error;
 
     s = (limg_stream_t *)codec_alloc_zero_small_bytes(sizeof(*s));
     if (!s) return LIMG_ERROR_ALLOCATION_FAILED;
@@ -337,8 +340,7 @@ limg_error_t limg_stream_open(int32_t width, int32_t height, limg_format_t forma
     s->write = write;
     s->context = context;
 
-    limgi_scale_quant_table(limgi_Q50_LUMA, params->quality_factor, quant[0]);
-    limgi_scale_quant_table(limgi_Q50_CHROMA, params->quality_factor, quant[1]);
+    limgi_plain_steps(params->tables, quality, quant);
     for (int t = 0; t < 2; t++) {
         for (int i = 0; i < 64; i++) {
             if (quant[t][i] > 255) quant[t][i] = 255;   /* baseline DQT is 8-bit */

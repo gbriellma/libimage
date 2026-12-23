@@ -1,9 +1,10 @@
 /* frame.c - Minimal experimental frame transport
  *
- * Wire format v2:
- *   [0xA7][version=2][len_be32][payload...]
+ * Wire format v3:
+ *   [0xA7][version=3][len_be32][payload...]
  *
- * Legacy v1 decode is kept for previously captured frames:
+ * Decoding of v2 and v1 is kept for previously captured frames:
+ *   [0xA7][version=2][len_be32][payload...]
  *   [0xA5][len_be16][payload...]
  *
  * Payload layout:

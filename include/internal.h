@@ -166,9 +166,8 @@ static inline int jpeg_valid_subsampling(int s) {
     return s >= JPEG_SUBSAMP_444 && s <= JPEG_SUBSAMP_420;
 }
 static inline int jpeg_valid_quality_factor(float q) {
-    /* Upper bound 32.0: above ~7481 the two-step norm correction in
-     * apply_approx_norm_correction overflows int32. 32 gives 4x headroom
-     * over the documented max (8.0=low quality). */
+    /* The upper bound keeps dequantized coefficients of valid streams below
+     * DEQUANT_LIMIT. The experimental range is 0.1 to 0.8. */
     return isfinite(q) && q > 0.0f && q <= 32.0f;
 }
 

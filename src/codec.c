@@ -258,6 +258,17 @@ jpeg_error_t jpeg_compress(const jpeg_image_t *image,
     return JPEG_SUCCESS;
 }
 
+/* Every coefficient passes through dequantize(), whose saturation protects the
+ * inverse transform even when quantization is skipped. */
+static void decode_block(void (*idct_func)(const int32_t*, int32_t*),
+                         const int32_t *quantized, const int32_t table[64],
+                         int32_t *output, jpeg_compressed_t *profile)
+{
+    int32_t coeffs[64];
+    dequantize(quantized, table, coeffs);
+    codec_profile_idct_call(idct_func, coeffs, output, profile);
+}
+
 static jpeg_error_t jpeg_decompress_impl(jpeg_compressed_t *compressed,
                                          jpeg_image_t *img)
 {
@@ -335,19 +346,16 @@ static jpeg_error_t jpeg_decompress_impl(jpeg_compressed_t *compressed,
         if (compressed->dct_method == JPEG_DCT_SILVEIRA_J7) idct_func = idct_silveira_j7_legacy_2d;
     }
 
+    if (skip_q)
+        for (int i = 0; i < 64; i++) quant_luma[i] = quant_chroma[i] = 1;
+
     if (is_gray) {
         for (int32_t j = 0; j < by; j++) {
             for (int32_t i = 0; i < bx; i++) {
                 CODEC_YIELD_EVERY(j * bx + i, 256);
                 int32_t b = j * bx + i;
                 int32_t y_block[64];
-                if (skip_q) {
-                    codec_profile_idct_call(idct_func, &compressed->y_quantized[b * 64], y_block, profile);
-                } else {
-                    int32_t tmp[64];
-                    dequantize(&compressed->y_quantized[b * 64], quant_luma, tmp);
-                    codec_profile_idct_call(idct_func, tmp, y_block, profile);
-                }
+                decode_block(idct_func, &compressed->y_quantized[b * 64], quant_luma, y_block, profile);
                 write_block_to_gray(img->data, w, h, i, j, y_block);
             }
         }
@@ -360,19 +368,9 @@ static jpeg_error_t jpeg_decompress_impl(jpeg_compressed_t *compressed,
                 CODEC_YIELD_EVERY(j * bx + i, 64);
                 int32_t b = j * bx + i;
                 int32_t y_block[64], cb_block[64], cr_block[64];
-                if (skip_q) {
-                    codec_profile_idct_call(idct_func, &compressed->y_quantized[b * 64], y_block, profile);
-                    codec_profile_idct_call(idct_func, &compressed->cb_quantized[b * 64], cb_block, profile);
-                    codec_profile_idct_call(idct_func, &compressed->cr_quantized[b * 64], cr_block, profile);
-                } else {
-                    int32_t tmp[64];
-                    dequantize(&compressed->y_quantized[b * 64], quant_luma, tmp);
-                    codec_profile_idct_call(idct_func, tmp, y_block, profile);
-                    dequantize(&compressed->cb_quantized[b * 64], quant_chroma, tmp);
-                    codec_profile_idct_call(idct_func, tmp, cb_block, profile);
-                    dequantize(&compressed->cr_quantized[b * 64], quant_chroma, tmp);
-                    codec_profile_idct_call(idct_func, tmp, cr_block, profile);
-                }
+                decode_block(idct_func, &compressed->y_quantized[b * 64], quant_luma, y_block, profile);
+                decode_block(idct_func, &compressed->cb_quantized[b * 64], quant_chroma, cb_block, profile);
+                decode_block(idct_func, &compressed->cr_quantized[b * 64], quant_chroma, cr_block, profile);
                 write_block_to_rgb(img->data, w, h, i, j, y_block, cb_block, cr_block);
             }
         }
@@ -383,16 +381,8 @@ static jpeg_error_t jpeg_decompress_impl(jpeg_compressed_t *compressed,
                 CODEC_YIELD_EVERY(mj * mcx + mi, 64);
                 int32_t cidx = mj * mcx + mi;
                 int32_t cb_raw[64], cr_raw[64];
-                if (skip_q) {
-                    codec_profile_idct_call(idct_func, &compressed->cb_quantized[cidx * 64], cb_raw, profile);
-                    codec_profile_idct_call(idct_func, &compressed->cr_quantized[cidx * 64], cr_raw, profile);
-                } else {
-                    int32_t tmp[64];
-                    dequantize(&compressed->cb_quantized[cidx * 64], quant_chroma, tmp);
-                    codec_profile_idct_call(idct_func, tmp, cb_raw, profile);
-                    dequantize(&compressed->cr_quantized[cidx * 64], quant_chroma, tmp);
-                    codec_profile_idct_call(idct_func, tmp, cr_raw, profile);
-                }
+                decode_block(idct_func, &compressed->cb_quantized[cidx * 64], quant_chroma, cb_raw, profile);
+                decode_block(idct_func, &compressed->cr_quantized[cidx * 64], quant_chroma, cr_raw, profile);
                 int32_t cb_tl[64], cb_tr[64], cb_bl[64], cb_br[64];
                 int32_t cr_tl[64], cr_tr[64], cr_bl[64], cr_br[64];
                 upsample_chroma_420(cb_raw, cb_tl, cb_tr, cb_bl, cb_br);
@@ -407,13 +397,7 @@ static jpeg_error_t jpeg_decompress_impl(jpeg_compressed_t *compressed,
                     if (li >= bx || lj >= by) continue;
                     int32_t lb = lj * bx + li;
                     int32_t y_block[64];
-                    if (skip_q) {
-                        codec_profile_idct_call(idct_func, &compressed->y_quantized[lb * 64], y_block, profile);
-                    } else {
-                        int32_t tmp[64];
-                        dequantize(&compressed->y_quantized[lb * 64], quant_luma, tmp);
-                        codec_profile_idct_call(idct_func, tmp, y_block, profile);
-                    }
+                    decode_block(idct_func, &compressed->y_quantized[lb * 64], quant_luma, y_block, profile);
                     write_block_to_rgb(img->data, w, h, li, lj, y_block, quad[q].cbu, quad[q].cru);
                 }
             }
@@ -425,16 +409,8 @@ static jpeg_error_t jpeg_decompress_impl(jpeg_compressed_t *compressed,
                 CODEC_YIELD_EVERY(j * mcx + mi, 256);
                 int32_t cidx = j * mcx + mi;
                 int32_t cb_raw[64], cr_raw[64];
-                if (skip_q) {
-                    codec_profile_idct_call(idct_func, &compressed->cb_quantized[cidx * 64], cb_raw, profile);
-                    codec_profile_idct_call(idct_func, &compressed->cr_quantized[cidx * 64], cr_raw, profile);
-                } else {
-                    int32_t tmp[64];
-                    dequantize(&compressed->cb_quantized[cidx * 64], quant_chroma, tmp);
-                    codec_profile_idct_call(idct_func, tmp, cb_raw, profile);
-                    dequantize(&compressed->cr_quantized[cidx * 64], quant_chroma, tmp);
-                    codec_profile_idct_call(idct_func, tmp, cr_raw, profile);
-                }
+                decode_block(idct_func, &compressed->cb_quantized[cidx * 64], quant_chroma, cb_raw, profile);
+                decode_block(idct_func, &compressed->cr_quantized[cidx * 64], quant_chroma, cr_raw, profile);
                 int32_t cb_l[64], cb_r[64], cr_l[64], cr_r[64];
                 upsample_chroma_422(cb_raw, cb_l, cb_r);
                 upsample_chroma_422(cr_raw, cr_l, cr_r);
@@ -444,13 +420,7 @@ static jpeg_error_t jpeg_decompress_impl(jpeg_compressed_t *compressed,
                     if (li >= bx) continue;
                     int32_t lb = j * bx + li;
                     int32_t y_block[64];
-                    if (skip_q) {
-                        codec_profile_idct_call(idct_func, &compressed->y_quantized[lb * 64], y_block, profile);
-                    } else {
-                        int32_t tmp[64];
-                        dequantize(&compressed->y_quantized[lb * 64], quant_luma, tmp);
-                        codec_profile_idct_call(idct_func, tmp, y_block, profile);
-                    }
+                    decode_block(idct_func, &compressed->y_quantized[lb * 64], quant_luma, y_block, profile);
                     write_block_to_rgb(img->data, w, h, li, j, y_block,
                                        side == 0 ? cb_l : cb_r, side == 0 ? cr_l : cr_r);
                 }

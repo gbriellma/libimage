@@ -361,6 +361,13 @@ static void test_extreme_payload(void)
                 comp->y_quantized[i] = ((i + i / 8 + sign) & 1) ? INT16_MIN : INT16_MAX;
             if (jpeg_decompress(comp, &image) != JPEG_SUCCESS) ok = 0;
             jpeg_free_image(image);
+            image = NULL;
+            /* In-memory coefficients may exceed what a frame can carry. */
+            for (int i = 0; i < 64; i++)
+                comp->y_quantized[i] = sign ? INT32_MIN : INT32_MAX;
+            comp->flags = JPEG_FLAG_SKIP_QUANTIZATION;
+            if (jpeg_decompress(comp, &image) != JPEG_SUCCESS) ok = 0;
+            jpeg_free_image(image);
             jpeg_free_compressed(comp);
         }
     CHECK(ok, "extreme DC coefficients saturate to black and white");

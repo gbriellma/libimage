@@ -19,8 +19,8 @@ void rgb_to_ycbcr_batch(const uint8_t *rgb, int32_t *y, int32_t *cb, int32_t *cr
     while (n--) {
         int32_t r = *rgb++, g = *rgb++, b = *rgb++;
         *y++  = (( 77 * r + 150 * g +  29 * b + 128) >> 8) - 128;
-        *cb++ = ((-43 * r -  85 * g + 128 * b + 128) >> 8);
-        *cr++ = ((128 * r - 107 * g -  21 * b + 128) >> 8);
+        *cb++ = clamp_chroma((-43 * r -  85 * g + 128 * b + 128) >> 8);
+        *cr++ = clamp_chroma((128 * r - 107 * g -  21 * b + 128) >> 8);
     }
 }
 
@@ -42,8 +42,8 @@ void ycbcr_to_rgb_batch(const int32_t *y, const int32_t *cb, const int32_t *cr,
 void rgb_to_ycbcr(uint8_t r, uint8_t g, uint8_t b,
                   int32_t *y, int32_t *cb, int32_t *cr) {
     *y  = (( 77*(int32_t)r + 150*(int32_t)g +  29*(int32_t)b + 128) >> 8) - 128;
-    *cb = ((-43*(int32_t)r -  85*(int32_t)g + 128*(int32_t)b + 128) >> 8);
-    *cr = ((128*(int32_t)r - 107*(int32_t)g -  21*(int32_t)b + 128) >> 8);
+    *cb = clamp_chroma((-43*(int32_t)r -  85*(int32_t)g + 128*(int32_t)b + 128) >> 8);
+    *cr = clamp_chroma((128*(int32_t)r - 107*(int32_t)g -  21*(int32_t)b + 128) >> 8);
 }
 
 void ycbcr_to_rgb(int32_t y, int32_t cb, int32_t cr,

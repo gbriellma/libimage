@@ -72,8 +72,8 @@ void extract_chroma_blocks_444(const uint8_t *rgb, int32_t width, int32_t height
             if (x < width && y < height) {
                 const uint8_t *px = &rgb[(y * width + x) * 3];
                 int32_t rv = px[0], gv = px[1], bv = px[2];
-                cb_block[r * 8 + c] = ((CBR * rv + CBG * gv + CBB * bv + 128) >> 8);
-                cr_block[r * 8 + c] = ((CRR * rv + CRG * gv + CRB * bv + 128) >> 8);
+                cb_block[r * 8 + c] = clamp_chroma((CBR * rv + CBG * gv + CBB * bv + 128) >> 8);
+                cr_block[r * 8 + c] = clamp_chroma((CRR * rv + CRG * gv + CRB * bv + 128) >> 8);
             } else {
                 cb_block[r * 8 + c] = 0;
                 cr_block[r * 8 + c] = 0;
@@ -102,8 +102,8 @@ void extract_chroma_blocks_420(const uint8_t *rgb, int32_t width, int32_t height
                     if (px < width && py < height) {
                         const uint8_t *p = &rgb[(py * width + px) * 3];
                         int32_t rv = p[0], gv = p[1], bv = p[2];
-                        cb_sum += ((CBR * rv + CBG * gv + CBB * bv + 128) >> 8);
-                        cr_sum += ((CRR * rv + CRG * gv + CRB * bv + 128) >> 8);
+                        cb_sum += clamp_chroma((CBR * rv + CBG * gv + CBB * bv + 128) >> 8);
+                        cr_sum += clamp_chroma((CRR * rv + CRG * gv + CRB * bv + 128) >> 8);
                         count++;
                     }
                 }
@@ -139,8 +139,8 @@ void extract_chroma_blocks_422(const uint8_t *rgb, int32_t width, int32_t height
                 if (px < width && py < height) {
                     const uint8_t *p = &rgb[(py * width + px) * 3];
                     int32_t rv = p[0], gv = p[1], bv = p[2];
-                    cb_sum += ((CBR * rv + CBG * gv + CBB * bv + 128) >> 8);
-                    cr_sum += ((CRR * rv + CRG * gv + CRB * bv + 128) >> 8);
+                    cb_sum += clamp_chroma((CBR * rv + CBG * gv + CBB * bv + 128) >> 8);
+                    cr_sum += clamp_chroma((CRR * rv + CRG * gv + CRB * bv + 128) >> 8);
                     count++;
                 }
             }

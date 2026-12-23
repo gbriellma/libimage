@@ -216,6 +216,7 @@ static void test_jpeg_tables(void)
 static void test_color_conversion(void)
 {
     double worst = 0.0;
+    int32_t lo = 0, hi = 0;
 
     for (int r = 0; r < 256; r += 5)
         for (int g = 0; g < 256; g += 5)
@@ -226,8 +227,35 @@ static void test_color_conversion(void)
                 double ecb = -0.168736 * r - 0.331264 * g + 0.5 * b;
                 double ecr = 0.5 * r - 0.418688 * g - 0.081312 * b;
                 worst = fmax(worst, fmax(fabs(y - ey), fmax(fabs(cb - ecb), fabs(cr - ecr))));
+                if (cb < lo) lo = cb;
+                if (cr < lo) lo = cr;
+                if (cb > hi) hi = cb;
+                if (cr > hi) hi = cr;
             }
     CHECK(worst < 1.0, "RGB to YCbCr within 1 level of JFIF (max error %.3f)", worst);
+    CHECK(lo >= -128 && hi <= 127,
+          "chroma stays in the 8-bit range [-128, 127] (got [%d, %d])", (int)lo, (int)hi);
+}
+
+/* Saturated chroma reaches the int16 limit of the RLE payload. */
+static void test_saturated_colors_serialize(void)
+{
+    static const jpeg_subsampling_t MODES[] = {JPEG_SUBSAMP_444, JPEG_SUBSAMP_422, JPEG_SUBSAMP_420};
+    uint8_t pixels[16 * 16 * 3], payload[191 * 12];
+    int ok = 1;
+
+    for (int channel = 0; channel < 3; channel += 2)
+        for (int s = 0; s < 3; s++) {
+            memset(pixels, 0, sizeof(pixels));
+            for (int i = channel; i < (int)sizeof(pixels); i += 3) pixels[i] = 255;
+            jpeg_image_t image = {16, 16, JPEG_COLORSPACE_RGB, pixels};
+            jpeg_params_t params = {1.0f, JPEG_DCT_SILVEIRA_J7, MODES[s], JPEG_FLAG_SKIP_QUANTIZATION};
+            jpeg_compressed_t *comp = NULL;
+            if (jpeg_compress(&image, &params, &comp) != JPEG_SUCCESS ||
+                jpeg_frame_payload_encode(comp, payload, sizeof(payload)) < 0) ok = 0;
+            jpeg_free_compressed(comp);
+        }
+    CHECK(ok, "saturated red and blue serialize with j=7 and no quantization");
 }
 
 int main(void)
@@ -240,6 +268,7 @@ int main(void)
     }
     test_jpeg_tables();
     test_color_conversion();
+    test_saturated_colors_serialize();
 
     if (g_failures) printf("%d conformance check(s) failed.\n", g_failures);
     else printf("All conformance checks passed.\n");

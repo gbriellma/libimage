@@ -136,6 +136,12 @@ static inline uint8_t clamp_uint8(int32_t value) {
     return (uint8_t)value;
 }
 
+/* Saturated blue or red rounds to +128, one above the 8-bit chroma range that
+ * JFIF clamps to. Left alone, it overflows int16 in the j=7 DC coefficient. */
+static inline int32_t clamp_chroma(int32_t value) {
+    return value > 127 ? 127 : value;
+}
+
 /* Validate enum ranges */
 static inline int jpeg_valid_dct_method(int m) {
     return m >= JPEG_DCT_LOEFFLER && m <= JPEG_DCT_IDENTITY;

@@ -1,5 +1,6 @@
 # libimage
 
+[![CI](https://github.com/gbriellma/libimage/actions/workflows/ci.yml/badge.svg)](https://github.com/gbriellma/libimage/actions/workflows/ci.yml)
 [![C11](https://img.shields.io/badge/C-C11-blue.svg)](https://en.cppreference.com/w/c/11)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![ESP-IDF 5.x](https://img.shields.io/badge/ESP--IDF-5.x-red.svg)](https://docs.espressif.com/projects/esp-idf/)
@@ -15,11 +16,14 @@ can swap the transform and measure its effect on quality, size, and time.
 
 - Standard `.jpg` output with any of its transforms, one strip of the image at a time.
 - Five transforms: two exact DCTs and three multiplier-free approximations.
-- RGB and grayscale input, with 4:4:4, 4:2:2, and 4:2:0 chroma subsampling.
+- Camera input as is: RGB888, RGB565, YUV 4:2:2, or grayscale, with padded rows if needed.
+- Complete by default, with options to [leave out what you do not need](#leaving-parts-out).
 - No dependencies beyond the C standard library.
 - Python bindings through `ctypes`, and an ESP-IDF component.
 - Transforms, tables, and figures of merit [tested against the original papers](#conformance).
 
+> Version 3 renames the API. See [Migrating from 2.x](#migrating-from-2x).
+>
 > `libimage` writes `.jpg` files but does not read them. It also has a simpler
 > format of its own, which needs this library's decoder and is much larger. See
 > [Two output formats](#two-output-formats).
@@ -52,12 +56,11 @@ int main(void)
     limg_image_t input = {
         .width = 16,
         .height = 16,
-        .colorspace = LIMG_COLORSPACE_RGB,
+        .format = LIMG_FORMAT_RGB888,
         .data = pixels,
     };
     limg_params_t params = {
-        .quality_factor = 0.5f,
-        .dct_method = LIMG_DCT_SILVEIRA_J7,
+        .quality = 75,
         .subsampling = LIMG_SUBSAMP_420,
     };
     FILE *file = fopen("out.jpg", "wb");
@@ -69,6 +72,9 @@ int main(void)
     return err == LIMG_SUCCESS ? 0 : 1;
 }
 ```
+
+Only the quality is required. Fields you do not mention are zero, and zero
+always means the complete default.
 
 ```bash
 cc -Iinclude app.c bin/libimage.a -lm -o app && ./app
@@ -101,10 +107,10 @@ target has no fast multiplier or FPU.
 
 ### Two output formats
 
-| | `.jpg` | Own payload |
+| | `.jpg` | Own format |
 |---|---|---|
 | Read by | Any JPEG decoder | `limg_decompress` only |
-| Entropy coding | DC prediction and Huffman | Run lengths in whole bytes |
+| Entropy coding | DC prediction and Huffman | Run lengths in whole bytes; Huffman as an option |
 | Memory to encode | About 4 KB, plus one strip if rows arrive in pieces | 4 bytes per coefficient |
 | Inverse transform | Always the exact inverse DCT | The inverse of the chosen transform |
 
@@ -122,7 +128,48 @@ with 4:4:4 and `k = 0.5`. The `.jpg` files were decoded by libjpeg-turbo:
 
 An approximate transform loses quality in a `.jpg` because the reader inverts it
 with the exact DCT. The loss comes from the approximation and does not disappear
-at small `k`.
+at small `k`. With `LIMG_FRAME_HUFFMAN`, the library's own format keeps its PSNR
+at the size of a `.jpg`.
+
+### Leaving parts out
+
+Each option removes one part. Savings are averages over the same eight images
+with Loeffler, 4:2:0, and quality 75; time was measured on a PC.
+
+| Option | What it leaves out | File size | Encoding time |
+|---|---|---:|---:|
+| `.subsampling = LIMG_SUBSAMP_400` | Color, which is never computed | −15% | −38% |
+| `.coefficients = 15` | Fine detail: keeps 15 of the 64 coefficients of a block (36.4 → 30.4 dB) | −24% | −14% |
+| `LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN` | Nothing: a second pass finds better codes, with the same pixels | −3% | +94% |
+| `LIMG_FLAG_JPG_OMIT_APP0` | The JFIF segment; common decoders do not need it | −18 bytes | same |
+| `LIMG_FLAG_JPG_OMIT_HUFFMAN_TABLES` | Standard tables that Motion JPEG decoders assume | −432 bytes | same |
+| `LIMG_FLAG_JPG_OMIT_QUANT_TABLES` | Tables that the receiver must already have | −138 bytes | same |
+
+The three `OMIT` flags matter for small images: together they remove 11% of a
+160x120 file. Send the tables once with `limg_jfif_write_tables`, then only the
+short files. The receiver rebuilds a complete `.jpg` by joining both:
+
+```text
+file.jpg = tables without its last 2 bytes + short file without its first 2 bytes
+```
+
+Frames have their own options, passed to `limg_frame_encode`:
+
+| Option | Effect |
+|---|---|
+| `LIMG_FRAME_HUFFMAN` | 77% smaller in the same test, in about the same time |
+| `LIMG_FRAME_NO_PAYLOAD_CRC` | 4 bytes less. Without it, two thirds of the single-bit errors went unnoticed in a test, so the link must detect errors |
+| `LIMG_FRAME_OMIT_TABLES` | 128 bytes less when custom tables are used; the receiver supplies them |
+
+The smallest output is `limg_frame_payload_encode` with `LIMG_FRAME_HUFFMAN`: no
+header at all, for a receiver that knows every parameter.
+
+**Smaller firmware.** Transforms, decoding of old frames, table optimization, and
+time measurement can be left out of the build with `-DLIMG_ENABLE_RDCT=0` and
+similar switches, listed in [`src/config.h`](src/config.h), or in menuconfig
+under *Component config → libimage*. What is missing returns
+`LIMG_ERROR_UNSUPPORTED`. Keeping only the RDCT saves 3 KB of flash in the ESP32
+benchmark. Functions that you never call are already dropped by the linker.
 
 ### API
 
@@ -134,27 +181,44 @@ The public header is [`include/libimage.h`](include/libimage.h).
 | `limg_stream_open`, `limg_stream_write_rows`, `limg_stream_close` | Same, for an image that arrives in pieces |
 | `limg_compress` | Image to quantized coefficients |
 | `limg_decompress` | Coefficients to a newly allocated image |
-| `limg_decompress_into` | Same, into a buffer you own |
-| `limg_frame_v4_encode`, `limg_frame_v4_decode` | Coefficients to and from a self-describing frame with CRC |
-| `limg_frame_v4_info` | Parameters and size of a frame, from its first 26 bytes |
-| `limg_frame_encode`, `limg_frame_decode` | Coefficients to and from bytes, with a minimal header (v3) |
+| `limg_decompress_into` | Same, into a buffer you own, whose capacity is checked |
+| `limg_jfif_write_tables` | The tables of a `.jpg`, to be sent once |
+| `limg_frame_encode`, `limg_frame_decode` | Coefficients to and from a self-describing frame with CRC |
+| `limg_frame_info` | Parameters and size of a frame, from its first 26 bytes |
+| `limg_frame_minimal_encode`, `limg_frame_minimal_decode` | Coefficients to and from bytes, with a minimal header (v3) |
 | `limg_frame_payload_encode`, `limg_frame_payload_decode` | Same, without the header |
-| `limg_frame_alloc_compressed` | Allocates the structure that a decode fills in |
+| `limg_frame_alloc_compressed` | Allocates the structure that a minimal decode fills in |
+| `limg_jfif_max_size`, `limg_frame_max_size`, `limg_decoded_size` | Buffer sizes: upper limits for the first two, exact for the last |
+| `limg_quality_to_factor`, `limg_standard_tables` | The `k` of a quality, and the tables of the JPEG standard |
 | `limg_cobs_encode`, `limg_cobs_decode` | Byte stuffing for UART links |
 | `limg_free_image`, `limg_free_compressed` | Release what the library allocated |
 
+**Input.** `format` tells how the pixels are stored, and `stride` how many bytes
+separate two rows, with 0 for contiguous rows.
+
+| `format` | Pixels |
+|---|---|
+| `LIMG_FORMAT_RGB888`, `LIMG_FORMAT_GRAY8` | 3 bytes or 1 byte per pixel |
+| `LIMG_FORMAT_RGB565`, `LIMG_FORMAT_RGB565_BE` | 2 bytes per pixel, low or high byte first; ESP32 cameras send the high one first |
+| `LIMG_FORMAT_YUYV`, `LIMG_FORMAT_UYVY` | 4:2:2, full range; skips the color conversion |
+
 **Parameters**
 
-- `quality_factor`, called `k`, multiplies the JPEG base quantization tables.
-  A larger `k` gives a smaller payload and lower quality. The valid range is
-  0 < k ≤ 32; the experiments use 0.1 to 0.8. A `.jpg` stores steps up to 255,
-  which larger tables are limited to from about k = 2.
+- `quality`, from 1 to 100, follows the scale of libjpeg.
+- `quality_factor`, called `k`, sets the same thing directly when `quality` is
+  zero. It multiplies the quantization tables: a larger `k` gives a smaller file
+  and lower quality. Quality 50 is k = 1 and quality 75 is k = 0.5. The valid
+  range is 0 < k ≤ 32; the experiments use 0.1 to 0.8. A `.jpg` stores steps up
+  to 255, which larger tables are limited to from about k = 2.
+- `tables` replaces the base tables with your own, from 1 to 255. The `.jpg` and
+  the frame carry them. Start from `limg_standard_tables`.
+- `coefficients` and the options above leave parts out.
 - `LIMG_FLAG_KEEP_COEFFS` keeps the coefficients from before quantization.
 - `LIMG_FLAG_SKIP_QUANTIZATION` bypasses quantization.
 
-**Errors.** Codec, `.jpg` and v4 functions return a `limg_error_t`, which
-`limg_error_string` describes. The older frame functions and COBS return the
-number of bytes, or a negative value on failure.
+**Errors.** Codec, `.jpg` and frame functions return a `limg_error_t`, which
+`limg_error_string` describes. The minimal frame, payload, and COBS functions
+return the number of bytes, or a negative value on failure.
 
 ### Encoding in strips
 
@@ -162,7 +226,7 @@ The image does not have to be in memory. Pass rows as they arrive, in any number
 
 ```c
 limg_stream_t *stream;
-err = limg_stream_open(width, height, LIMG_COLORSPACE_RGB, &params, to_file, file, &stream);
+err = limg_stream_open(width, height, LIMG_FORMAT_RGB888, &params, to_file, file, &stream);
 if (err == LIMG_SUCCESS) {
     for (int y = 0; y < height; y++) {
         read_line(line);                                /* your camera or sensor */
@@ -172,24 +236,23 @@ if (err == LIMG_SUCCESS) {
 }
 ```
 
-Groups of 8 contiguous rows, or 16 with 4:2:0, are encoded in place. Other
+Groups of 8 rows, or 16 with 4:2:0, are encoded in place. Other
 amounts go through an internal buffer of that height: 30 KB for 640 pixels of
 width with 4:2:0.
 
 ### Sending a compressed image
 
 ```c
-/* Sender: a block takes at most 191 bytes. */
-size_t capacity = LIMG_FRAME_V4_OVERHEAD +
-    191 * (size_t)(compressed->num_blocks_y + 2 * compressed->num_blocks_chroma);
+/* Sender. 0 instead of the flag gives the default frame. */
+size_t capacity = limg_frame_max_size(compressed);
 size_t length;
 uint8_t *frame = malloc(capacity);
-err = limg_frame_v4_encode(compressed, frame, capacity, &length);
+err = limg_frame_encode(compressed, LIMG_FRAME_HUFFMAN, frame, capacity, &length);
 
 /* Receiver: the frame carries every parameter. */
 limg_compressed_t *received;
 limg_image_t *output = NULL;
-err = limg_frame_v4_decode(frame, length, &received);
+err = limg_frame_decode(frame, length, NULL, &received);
 if (err == LIMG_SUCCESS) {
     err = limg_decompress(received, &output);
     limg_free_compressed(received);
@@ -200,18 +263,19 @@ if (err == LIMG_SUCCESS) {
 frame   = [header, 26 bytes][payload][CRC-32 of the payload]
 header  = [0xA7][version = 4][payload length][width][height][k, float32]
           [transform][color space][subsampling][flags][CRC-32 of the header]
-payload = [Y blocks][Cb blocks][Cr blocks]
+payload = [custom tables, 0 or 128 bytes][Y blocks][Cb blocks][Cr blocks]
 block   = [DC, int16 LE] then [zero run, uint8][AC, int16 LE]...; run 0 + value 0 ends it
+          or, with LIMG_FRAME_HUFFMAN, the codes of a baseline .jpg without byte stuffing
 ```
 
 Multi-byte header fields are big-endian. The CRC detects damage from accidents,
-not tampering. On a serial link, read 26 bytes and call `limg_frame_v4_info` to
+not tampering. On a serial link, read 26 bytes and call `limg_frame_info` to
 learn how many follow.
 
-`limg_frame_encode` still writes version 3: `[0xA7][3][payload length][payload]`,
+`limg_frame_minimal_encode` writes version 3: `[0xA7][3][payload length][payload]`,
 without parameters or checksum. Its receiver must know dimensions, transform,
-`k`, color space, subsampling, and flags beforehand. `limg_frame_decode` reads
-versions 1 to 3. Versions 1 and 2 keep their original rounding. Version 3 frames
+`k`, tables, color space, subsampling, and flags beforehand.
+`limg_frame_minimal_decode` reads versions 1 to 3. Versions 1 and 2 keep their original rounding. Version 3 frames
 written by libimage 2.0.0 also decode, but pixels can differ slightly because
 2.1.0 no longer rounds between the two inverse passes.
 
@@ -231,14 +295,15 @@ result = lib.process_image(image, width=64, height=64,
 print(result["recon_rgb"].shape)                # (64, 64, 3)
 
 with open("out.jpg", "wb") as f:                # a standard .jpg file
-    f.write(lib.encode_jpeg(image, quality_factor=0.5))
+    f.write(lib.encode_jpeg(image, quality=75, optimize=True))
 
-frame = lib.encode_frame(image, dct_method="silveira_j7")
+frame = lib.encode_frame(image, dct_method="silveira_j7", huffman=True)
 print(lib.decode_frame(frame).shape)            # (64, 64, 3)
 ```
 
 Transform names are `loeffler`, `matrix`, `rdct`, `silveira_j3`, `silveira_j7`,
-and `identity`.
+and `identity`. `encode_jpeg` and `encode_frame` take the options of the C API as
+keywords, such as `coefficients`, `tables`, and `omit_app0`.
 
 ### ESP-IDF
 
@@ -268,6 +333,36 @@ idf.py set-target esp32 flash monitor           # with ESP-IDF instead
 GPIO 13 is high while encoding. Use it to trigger a power meter; the energy of a
 frame is the supply voltage times the current integrated over those pulses,
 divided by the 20 runs of each case.
+
+### Migrating from 2.x
+
+Compressed data does not change: with the defaults, version 3 writes the same
+bytes as 2.2.0 and reads every older frame. The names change, so that the library
+can be linked together with libjpeg:
+
+```bash
+sed -i -E -e 's/jpeg_codec\.h/libimage.h/g' \
+    -e 's/\bjpeg_encode_jfif/limg_jfif_encode/g' \
+    -e 's/\bjpeg_frame_(encode|decode)\b/limg_frame_minimal_\1/g' \
+    -e 's/\bjpeg_frame_v4_(encode|decode|info)\b/limg_frame_\1/g' \
+    -e 's/\bjpeg_/limg_/g' -e 's/\bJPEG_/LIMG_/g' your_files.c
+```
+
+If those files also use libjpeg, review the result: its names start with `jpeg_`
+too. The compiler then points out what has to be done by hand:
+
+| In 2.x | In 3.0 |
+|---|---|
+| `image.colorspace = JPEG_COLORSPACE_RGB` | `image.format = LIMG_FORMAT_RGB888`; grayscale is `LIMG_FORMAT_GRAY8` |
+| Color space in `jpeg_stream_open` | A pixel format |
+| `jpeg_decompress_into(c, &image)` | `limg_decompress_into(c, &image, capacity)` |
+| `jpeg_frame_v4_encode(c, out, ...)` | `limg_frame_encode(c, 0, out, ...)` |
+| `jpeg_frame_v4_decode(in, n, &c)` | `limg_frame_decode(in, n, NULL, &c)` |
+| `jpeg_frame_payload_encode(c, out, n)`, `..._decode(in, n, c)` | `limg_frame_payload_encode(c, 0, out, n)`, `..._decode(in, n, 0, c)` |
+| `JPEG_FRAME_HEADER_SIZE` | `LIMG_FRAME_MINIMAL_HEADER_SIZE` |
+
+Images and parameters must start zeroed, as in `limg_params_t params = {0};`,
+because both structures have new fields. The compiler does not catch this one.
 
 ### How it works
 
@@ -299,29 +394,34 @@ For j=3, Table 2 of [3] prints a coding gain of 7.9207 dB, while its definition
 gives 7.9204 dB. The test accepts that difference.
 
 `make check-interop` needs libjpeg. It decodes 1,500 `.jpg` files with it and
-checks that the exact transforms store the same levels as `limg_compress`, and
-that every transform reaches the quality its matrix allows.
+checks that the exact transforms store the same levels as `limg_compress`, that
+every transform reaches the quality its matrix allows, and that files with parts
+left out still give the same pixels.
+
+`make fuzz` feeds damaged data to every decoder under the sanitizers. GitHub
+Actions runs all of this on each pull request, with gcc and clang, and builds
+the ESP-IDF component for ESP32 and ESP32-S3.
 
 ### Differences from JPEG
 
-The `.jpg` output is baseline ITU-T T.81, with the example Huffman tables of
-Annex K. It has no progressive mode, restart markers, or optimized tables. The
-rest of this section applies to both formats unless noted.
+The `.jpg` output is baseline ITU-T T.81, by default with the example Huffman
+tables of Annex K. It has no progressive mode or restart markers. The rest of
+this section applies to both formats unless noted.
 
 - In the library's own payload, coefficients are run-length coded in whole
-  bytes, without Huffman coding or DC prediction.
-- `k` scales the quantization tables directly and drops the fraction. It is not
-  the 1–100 quality setting of other encoders.
+  bytes, without DC prediction, unless `LIMG_FRAME_HUFFMAN` is used.
+- Quantization steps drop the fraction, while libjpeg rounds them. At the same
+  quality, a step can differ by 1.
 - Color conversion uses 8-bit fixed-point coefficients.
 - `limg_decompress` upsamples chroma by repeating samples.
 
 ### Project structure
 
 ```text
-include/libimage.h         Public API
-include/internal.h           Internal declarations, not a stable interface
+include/libimage.h           Public API
 src/                         Codec, transforms, quantization, .jpg output, and frames
-tests/                       Conformance, .jpg, frame, and ESP code path tests
+src/config.h, Kconfig        Parts that a build can leave out
+tests/                       Conformance, .jpg, format, option, frame, and Python tests; fuzzing
 test_apps/esp32_bench/       Time, memory, and energy on an ESP32
 python/libimage_wrapper.py   ctypes bindings
 example/                     Usage example and BMP comparison tool
@@ -362,11 +462,14 @@ basta trocar a transformada para medir o efeito em qualidade, tamanho e tempo.
 
 - Saída em `.jpg` padrão com qualquer uma das transformadas, uma faixa da imagem por vez.
 - Cinco transformadas: duas DCTs exatas e três aproximações sem multiplicadores.
-- Entrada RGB ou em tons de cinza, com subamostragem de croma 4:4:4, 4:2:2 e 4:2:0.
+- Entrada direta da câmera: RGB888, RGB565, YUV 4:2:2 ou tons de cinza, com linhas espaçadas se preciso.
+- Completa por padrão, com opções para [retirar o que você não precisa](#retirar-partes).
 - Nenhuma dependência além da biblioteca padrão do C.
 - Interface Python via `ctypes` e componente ESP-IDF.
 - Transformadas, tabelas e figuras de mérito [testadas contra os artigos originais](#conformidade).
 
+> A versão 3 renomeia a API. Veja [Migração da 2.x](#migração-da-2x).
+>
 > A `libimage` grava arquivos `.jpg`, mas não os lê. Ela também tem um formato
 > próprio, mais simples, que precisa do decoder desta biblioteca e ocupa bem mais
 > espaço. Veja [Dois formatos de saída](#dois-formatos-de-saída).
@@ -383,7 +486,8 @@ make check      # compila e executa todos os testes
 ```
 
 O programa mínimo é o `app.c` da [seção em inglês](#quick-start), que grava
-`out.jpg`. Para compilá-lo:
+`out.jpg`. Só a qualidade é obrigatória: os campos que você não menciona valem
+zero, e zero sempre significa o padrão completo. Para compilá-lo:
 
 ```bash
 cc -Iinclude app.c bin/libimage.a -lm -o app && ./app
@@ -416,10 +520,10 @@ não tiver multiplicador rápido ou FPU.
 
 ### Dois formatos de saída
 
-| | `.jpg` | Payload próprio |
+| | `.jpg` | Formato próprio |
 |---|---|---|
 | Quem lê | Qualquer decoder JPEG | Só `limg_decompress` |
-| Codificação de entropia | Predição do DC e Huffman | RLE em bytes inteiros |
+| Codificação de entropia | Predição do DC e Huffman | RLE em bytes inteiros; Huffman é opcional |
 | Memória para codificar | Cerca de 4 KB, mais uma faixa se as linhas chegam aos poucos | 4 bytes por coeficiente |
 | Transformada inversa | Sempre a DCT inversa exata | A inversa da transformada escolhida |
 
@@ -436,7 +540,46 @@ com 4:4:4 e `k = 0.5`. Os `.jpg` foram decodificados pela libjpeg-turbo:
 | Silveira j=3 | 27,94 | 1,76 | 34,11 | 8,16 |
 
 As aproximadas perdem qualidade no `.jpg` porque o leitor as inverte com a DCT
-exata. A perda vem da própria aproximação e não some com `k` pequeno.
+exata. A perda vem da própria aproximação e não some com `k` pequeno. Com
+`LIMG_FRAME_HUFFMAN`, o formato próprio mantém seu PSNR com o tamanho de um `.jpg`.
+
+### Retirar partes
+
+Cada opção retira uma parte. Os ganhos são médias nas mesmas oito imagens, com
+Loeffler, 4:2:0 e qualidade 75; o tempo foi medido em um PC.
+
+| Opção | O que retira | Tamanho | Tempo |
+|---|---|---:|---:|
+| `.subsampling = LIMG_SUBSAMP_400` | A cor, que nem chega a ser calculada | −15% | −38% |
+| `.coefficients = 15` | Detalhes finos: mantém 15 dos 64 coeficientes do bloco (36,4 → 30,4 dB) | −24% | −14% |
+| `LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN` | Nada: uma segunda passada acha códigos melhores, com os mesmos pixels | −3% | +94% |
+| `LIMG_FLAG_JPG_OMIT_APP0` | O segmento JFIF, que os decoders comuns dispensam | −18 bytes | igual |
+| `LIMG_FLAG_JPG_OMIT_HUFFMAN_TABLES` | Tabelas-padrão que decoders de Motion JPEG já supõem | −432 bytes | igual |
+| `LIMG_FLAG_JPG_OMIT_QUANT_TABLES` | Tabelas que o receptor precisa já ter | −138 bytes | igual |
+
+As três opções `OMIT` pesam em imagens pequenas: juntas, retiram 11% de um arquivo
+de 160x120. Envie as tabelas uma vez com `limg_jfif_write_tables` e, depois, só os
+arquivos curtos. Para montar um `.jpg` completo, o receptor junta as tabelas, sem
+os 2 últimos bytes, ao arquivo curto, sem os 2 primeiros.
+
+Os frames têm opções próprias, passadas a `limg_frame_encode`:
+
+| Opção | Efeito |
+|---|---|
+| `LIMG_FRAME_HUFFMAN` | 77% menor no mesmo teste, em tempo parecido |
+| `LIMG_FRAME_NO_PAYLOAD_CRC` | 4 bytes a menos. Sem ele, dois terços dos erros de um bit passaram despercebidos em um teste; o enlace precisa detectar erros |
+| `LIMG_FRAME_OMIT_TABLES` | 128 bytes a menos com tabelas próprias, que o receptor fornece |
+
+A menor saída é `limg_frame_payload_encode` com `LIMG_FRAME_HUFFMAN`: sem
+cabeçalho nenhum, para um receptor que conhece todos os parâmetros.
+
+**Firmware menor.** Transformadas, leitura de frames antigos, otimização de
+tabelas e medição de tempo podem ficar fora da compilação, com
+`-DLIMG_ENABLE_RDCT=0` e opções semelhantes, listadas em
+[`src/config.h`](src/config.h), ou pelo menuconfig, em *Component config →
+libimage*. O que falta retorna `LIMG_ERROR_UNSUPPORTED`. Manter só a RDCT poupa
+3 KB de flash no benchmark do ESP32. As funções que você nunca chama já são
+descartadas pelo linker.
 
 ### Uso da API
 
@@ -448,46 +591,63 @@ O cabeçalho público é [`include/libimage.h`](include/libimage.h).
 | `limg_stream_open`, `limg_stream_write_rows`, `limg_stream_close` | O mesmo, para uma imagem que chega aos poucos |
 | `limg_compress` | Imagem para coeficientes quantizados |
 | `limg_decompress` | Coeficientes para uma nova imagem alocada |
-| `limg_decompress_into` | O mesmo, em um buffer seu |
-| `limg_frame_v4_encode`, `limg_frame_v4_decode` | Coeficientes de e para um frame autodescritivo com CRC |
-| `limg_frame_v4_info` | Parâmetros e tamanho de um frame, a partir dos 26 primeiros bytes |
-| `limg_frame_encode`, `limg_frame_decode` | Coeficientes de e para bytes, com cabeçalho mínimo (v3) |
+| `limg_decompress_into` | O mesmo, em um buffer seu, cuja capacidade é conferida |
+| `limg_jfif_write_tables` | As tabelas de um `.jpg`, para enviar uma vez só |
+| `limg_frame_encode`, `limg_frame_decode` | Coeficientes de e para um frame autodescritivo com CRC |
+| `limg_frame_info` | Parâmetros e tamanho de um frame, a partir dos 26 primeiros bytes |
+| `limg_frame_minimal_encode`, `limg_frame_minimal_decode` | Coeficientes de e para bytes, com cabeçalho mínimo (v3) |
 | `limg_frame_payload_encode`, `limg_frame_payload_decode` | O mesmo, sem cabeçalho |
-| `limg_frame_alloc_compressed` | Aloca a estrutura que o decode preenche |
+| `limg_frame_alloc_compressed` | Aloca a estrutura que o decode mínimo preenche |
+| `limg_jfif_max_size`, `limg_frame_max_size`, `limg_decoded_size` | Tamanhos de buffer: limites máximos nas duas primeiras, valor exato na última |
+| `limg_quality_to_factor`, `limg_standard_tables` | O `k` de uma qualidade e as tabelas do padrão JPEG |
 | `limg_cobs_encode`, `limg_cobs_decode` | Byte stuffing para enlaces UART |
 | `limg_free_image`, `limg_free_compressed` | Liberam o que a biblioteca alocou |
 
+**Entrada.** `format` diz como os pixels estão guardados, e `stride`, quantos
+bytes separam duas linhas, com 0 para linhas contíguas.
+
+| `format` | Pixels |
+|---|---|
+| `LIMG_FORMAT_RGB888`, `LIMG_FORMAT_GRAY8` | 3 bytes ou 1 byte por pixel |
+| `LIMG_FORMAT_RGB565`, `LIMG_FORMAT_RGB565_BE` | 2 bytes por pixel, com o byte baixo ou o alto primeiro; as câmeras do ESP32 enviam o alto |
+| `LIMG_FORMAT_YUYV`, `LIMG_FORMAT_UYVY` | 4:2:2, faixa completa; dispensa a conversão de cor |
+
 **Parâmetros**
 
-- `quality_factor`, chamado de `k`, multiplica as tabelas-base de quantização do
-  JPEG. Um `k` maior reduz o payload e a qualidade. A faixa válida é 0 < k ≤ 32;
-  os experimentos usam de 0,1 a 0,8. Um `.jpg` guarda passos de até 255, limite
-  que as tabelas atingem a partir de k = 2, aproximadamente.
+- `quality`, de 1 a 100, segue a escala da libjpeg.
+- `quality_factor`, chamado de `k`, define o mesmo diretamente quando `quality` é
+  zero. Ele multiplica as tabelas de quantização: um `k` maior reduz o arquivo e a
+  qualidade. Qualidade 50 é k = 1, e qualidade 75 é k = 0,5. A faixa válida é
+  0 < k ≤ 32; os experimentos usam de 0,1 a 0,8. Um `.jpg` guarda passos de até
+  255, limite que as tabelas atingem a partir de k = 2, aproximadamente.
+- `tables` troca as tabelas-base pelas suas, com valores de 1 a 255. O `.jpg` e o
+  frame as levam junto. Parta de `limg_standard_tables`.
+- `coefficients` e as opções acima retiram partes.
 - `LIMG_FLAG_KEEP_COEFFS` preserva os coeficientes anteriores à quantização.
 - `LIMG_FLAG_SKIP_QUANTIZATION` ignora a quantização.
 
-**Erros.** As funções do codec, do `.jpg` e do frame v4 retornam um
-`limg_error_t`, descrito por `limg_error_string`. As funções de frame antigas e
+**Erros.** As funções do codec, do `.jpg` e dos frames retornam um
+`limg_error_t`, descrito por `limg_error_string`. As de frame mínimo, de payload e
 de COBS retornam o número de bytes, ou um valor negativo em caso de falha.
 
 ### Codificação por faixas
 
 A imagem não precisa estar inteira na memória. Chame `limg_stream_write_rows` à
 medida que as linhas chegam, em qualquer quantidade, como no
-[exemplo em inglês](#encoding-in-strips). Grupos de 8 linhas contíguas, ou 16 com
+[exemplo em inglês](#encoding-in-strips). Grupos de 8 linhas, ou 16 com
 4:2:0, são codificados sem cópia. Outras quantidades passam por um buffer interno
 dessa altura: 30 KB para 640 pixels de largura com 4:2:0.
 
 ### Transmissão
 
-Use `limg_frame_v4_encode` e `limg_frame_v4_decode`, como no
+Use `limg_frame_encode` e `limg_frame_decode`, como no
 [exemplo em inglês](#sending-a-compressed-image), que também descreve o formato
 dos bytes. O frame leva todos os parâmetros e dois CRC-32, que detectam erros
 acidentais, não adulteração. Em um enlace serial, leia 26 bytes e chame
-`limg_frame_v4_info` para saber quantos ainda faltam.
+`limg_frame_info` para saber quantos ainda faltam.
 
-`limg_frame_encode` continua gravando a versão 3, sem parâmetros nem checksum: o
-receptor precisa conhecer tudo antes. `limg_frame_decode` lê as versões 1 a 3. As
+`limg_frame_minimal_encode` grava a versão 3, sem parâmetros nem checksum: o
+receptor precisa conhecer tudo antes. `limg_frame_minimal_decode` lê as versões 1 a 3. As
 versões 1 e 2 mantêm o arredondamento original. Frames da versão 3 gravados pela
 libimage 2.0.0 também são aceitos, mas os pixels podem mudar ligeiramente, porque
 a 2.1.0 não arredonda mais entre as duas passadas da inversa.
@@ -495,8 +655,8 @@ a 2.1.0 não arredonda mais entre as duas passadas da inversa.
 ### Python e ESP-IDF
 
 - **Python 3.10+ com NumPy.** Rode `make shared` e, na raiz do repositório,
-  importe `LibImage` de `python.libimage_wrapper`. Há um
-  [exemplo completo](#python) na seção em inglês.
+  importe `LibImage` de `python.libimage_wrapper`. As opções da API em C são
+  parâmetros nomeados. Há um [exemplo completo](#python) na seção em inglês.
 - **ESP-IDF.** Clone o repositório em `components/libimage` e declare
   `REQUIRES libimage` no componente que usa o codec. Em alvos ESP, os buffers
   grandes ficam na PSRAM, ou na RAM interna em placas sem ela.
@@ -505,6 +665,16 @@ a 2.1.0 não arredonda mais entre as duas passadas da inversa.
   transformada, e confere se o arquivo é igual ao do PC. O GPIO 13 fica em nível
   alto durante a codificação, para disparar um medidor de energia. Veja os
   [comandos](#esp-idf).
+
+### Migração da 2.x
+
+Os dados comprimidos não mudam: com o padrão, a versão 3 grava os mesmos bytes da
+2.2.0 e lê todos os frames antigos. Os nomes mudam, para que a biblioteca possa ser
+usada junto com a libjpeg. A [seção em inglês](#migrating-from-2x) traz um comando
+`sed` que renomeia quase tudo e a tabela do que muda à mão, que o compilador aponta.
+
+Um caso o compilador não aponta: imagens e parâmetros precisam começar zerados,
+como em `limg_params_t params = {0};`, porque as duas estruturas têm campos novos.
 
 ### Conformidade
 
@@ -524,19 +694,24 @@ Para j=3, a Tabela 2 de [3] traz ganho de codificação de 7,9207 dB, enquanto a
 definição resulta em 7,9204 dB. O teste aceita essa diferença.
 
 `make check-interop` precisa da libjpeg. Ele decodifica 1.500 arquivos `.jpg` com
-ela e confere que as DCTs exatas gravam os mesmos níveis de `limg_compress`, e que
-cada transformada atinge a qualidade que sua matriz permite.
+ela e confere que as DCTs exatas gravam os mesmos níveis de `limg_compress`, que
+cada transformada atinge a qualidade que sua matriz permite e que os arquivos com
+partes retiradas dão os mesmos pixels.
+
+`make fuzz` entrega dados danificados a todos os decoders, sob os sanitizers. O
+GitHub Actions executa tudo isso em cada pull request, com gcc e clang, e compila
+o componente ESP-IDF para ESP32 e ESP32-S3.
 
 ### Diferenças em relação ao JPEG
 
-A saída `.jpg` é baseline, conforme a ITU-T T.81, com as tabelas de Huffman de
-exemplo do Anexo K. Não há modo progressivo, marcadores de restart nem tabelas
-otimizadas. O resto vale para os dois formatos, salvo indicação.
+A saída `.jpg` é baseline, conforme a ITU-T T.81, por padrão com as tabelas de
+Huffman de exemplo do Anexo K. Não há modo progressivo nem marcadores de restart.
+O resto vale para os dois formatos, salvo indicação.
 
-- No payload próprio, os coeficientes usam RLE em bytes inteiros, sem código de
-  Huffman nem predição do DC.
-- `k` escala diretamente as tabelas de quantização e descarta a fração. Não é a
-  qualidade de 1 a 100 de outros encoders.
+- No payload próprio, os coeficientes usam RLE em bytes inteiros, sem predição do
+  DC, a menos que se use `LIMG_FRAME_HUFFMAN`.
+- Os passos de quantização descartam a fração, enquanto a libjpeg arredonda. Na
+  mesma qualidade, um passo pode diferir em 1.
 - A conversão de cor usa coeficientes de ponto fixo de 8 bits.
 - `limg_decompress` amplia a croma por repetição de amostras.
 

@@ -49,7 +49,8 @@ typedef enum {
     LIMG_ERROR_INVALID_QUALITY     = -9,
     LIMG_ERROR_WRITE_FAILED        = -10,  /* the output callback reported an error */
     LIMG_ERROR_INCOMPLETE_IMAGE    = -11,  /* stream closed before its last row */
-    LIMG_ERROR_CHECKSUM            = -12   /* frame v4 damaged in transit */
+    LIMG_ERROR_CHECKSUM            = -12,  /* frame v4 damaged in transit */
+    LIMG_ERROR_UNSUPPORTED         = -13   /* valid options that cannot be combined */
 } limg_error_t;
 
 /* ======================== DCT methods ======================== */
@@ -158,11 +159,15 @@ LIMG_API limg_error_t limg_compress(const limg_image_t *image,
 LIMG_API limg_error_t limg_decompress(limg_compressed_t *compressed,
                              limg_image_t **image);
 
-/* Decodes into image->data, which the caller owns and must have room for
- * width * height * (3 for RGB, 1 for grayscale) bytes of the compressed image.
- * The other fields of image are overwritten; its size is not checked. */
+/* Decodes into image->data, a buffer of `capacity` bytes that the caller owns.
+ * image->stride is respected, with 0 for contiguous rows; the other fields are
+ * overwritten. Nothing is written if the pixels do not fit: the result is then
+ * LIMG_ERROR_BUFFER_TOO_SMALL. limg_decoded_size() tells how much is needed. */
 LIMG_API limg_error_t limg_decompress_into(limg_compressed_t *compressed,
-                                  limg_image_t *image);
+                                  limg_image_t *image, size_t capacity);
+
+/* Bytes of the decoded pixels with contiguous rows, or 0 if invalid. */
+LIMG_API size_t limg_decoded_size(const limg_compressed_t *compressed);
 
 LIMG_API void limg_free_compressed(limg_compressed_t *compressed);
 LIMG_API void limg_free_image(limg_image_t *image);
@@ -197,6 +202,12 @@ LIMG_API limg_error_t limg_jfif_encode(const limg_image_t *image, const limg_par
  * out = NULL with capacity = 0 measures the file. */
 LIMG_API limg_error_t limg_jfif_encode_buffer(const limg_image_t *image, const limg_params_t *params,
                                      uint8_t *out, size_t capacity, size_t *length);
+
+/* A size that no .jpg of this image exceeds, whatever its pixels, or 0 if the
+ * arguments are invalid. Real files are far smaller: to reserve only what is
+ * needed, measure the file or use a callback. */
+LIMG_API size_t limg_jfif_max_size(int32_t width, int32_t height, limg_format_t format,
+                              const limg_params_t *params);
 
 /* Encodes an image that arrives in pieces, from top to bottom.
  *
@@ -297,6 +308,9 @@ typedef struct {
     size_t payload_size;
     size_t frame_size;              /* header, payload and checksums */
 } limg_frame_info_t;
+
+/* A size that no frame of this data exceeds, or 0 if it is invalid. */
+LIMG_API size_t limg_frame_max_size(const limg_compressed_t *comp);
 
 /* Writes a frame. *length receives its size. */
 LIMG_API limg_error_t limg_frame_v4_encode(const limg_compressed_t *comp,

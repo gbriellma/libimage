@@ -218,12 +218,23 @@ static void decode_block(void (*idct_func)(const int32_t*, int32_t*),
     codec_profile_idct_call(idct_func, coeffs, output, profile);
 }
 
-static limg_error_t limg_decompress_impl(limg_compressed_t *compressed,
-                                         limg_image_t *img)
+size_t limg_decoded_size(const limg_compressed_t *compressed)
+{
+    size_t row, total;
+    if (!compressed || compressed->height <= 0) return 0;
+    if (!limgi_valid_colorspace(compressed->colorspace)) return 0;
+    row = limg_row_bytes(compressed->width, compressed->colorspace == LIMG_COLORSPACE_GRAYSCALE
+                                                ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888);
+    return codec_checked_mul_size(row, (size_t)compressed->height, &total) ? total : 0;
+}
+
+limg_error_t limg_decompress_into(limg_compressed_t *compressed,
+                                  limg_image_t *img, size_t capacity)
 {
     int32_t w, h, bx, by, expected_luma, expected_chroma;
     int is_gray, skip_q;
-    size_t stride;
+    size_t stride, row_bytes;
+    limg_format_t format;
     limg_subsampling_t subsamp;
     limg_compressed_t *profile;
     if (!compressed || !img) return LIMG_ERROR_NULL_POINTER;
@@ -254,14 +265,19 @@ static limg_error_t limg_decompress_impl(limg_compressed_t *compressed,
         return LIMG_ERROR_NULL_POINTER;
 
     if (!img->data) return LIMG_ERROR_NULL_POINTER;
+    format = is_gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888;
+    row_bytes = limg_row_bytes(w, format);
+    stride = img->stride ? img->stride : row_bytes;
+    if (row_bytes == 0 || stride < row_bytes) return LIMG_ERROR_INVALID_DIMENSIONS;
+    /* The last row does not need its padding. */
+    if (capacity < row_bytes || (capacity - row_bytes) / stride < (size_t)(h - 1))
+        return LIMG_ERROR_BUFFER_TOO_SMALL;
     profile = compressed;
     profile->idct_kernel_us = 0u;
     profile->idct_kernel_calls = 0u;
     img->width  = w;
     img->height = h;
-    img->format = is_gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888;
-    stride = img->stride ? img->stride : limg_row_bytes(w, img->format);
-    if (stride == 0 || stride < limg_row_bytes(w, img->format)) return LIMG_ERROR_INVALID_DIMENSIONS;
+    img->format = format;
 
     /* Same table preparation as encode. This belongs to dequant/setup, not
      * to the arithmetic cost of the approximate inverse DCT kernel. */
@@ -386,7 +402,6 @@ static limg_error_t limg_decompress_impl(limg_compressed_t *compressed,
 limg_error_t limg_decompress(limg_compressed_t *compressed,
                              limg_image_t **image)
 {
-    int is_gray;
     size_t out_bytes;
     limg_error_t err;
 
@@ -394,19 +409,12 @@ limg_error_t limg_decompress(limg_compressed_t *compressed,
     if (!compressed->y_quantized) return LIMG_ERROR_NULL_POINTER;
     if (compressed->width <= 0 || compressed->height <= 0) return LIMG_ERROR_INVALID_DIMENSIONS;
     if (!limgi_valid_colorspace(compressed->colorspace)) return LIMG_ERROR_INVALID_COLORSPACE;
-    if (!codec_checked_mul3_size((size_t)compressed->width, (size_t)compressed->height,
-                                 (size_t)((compressed->colorspace == LIMG_COLORSPACE_GRAYSCALE) ? 1 : 3),
-                                 &out_bytes)) {
-        return LIMG_ERROR_INVALID_DIMENSIONS;
-    }
+    out_bytes = limg_decoded_size(compressed);
+    if (out_bytes == 0) return LIMG_ERROR_INVALID_DIMENSIONS;
 
     *image = (limg_image_t*)codec_alloc_zero_small_bytes(sizeof(limg_image_t));
     if (!*image) return LIMG_ERROR_ALLOCATION_FAILED;
 
-    is_gray = (compressed->colorspace == LIMG_COLORSPACE_GRAYSCALE);
-    (*image)->width = compressed->width;
-    (*image)->height = compressed->height;
-    (*image)->format = is_gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888;
     (*image)->data = (uint8_t*)codec_alloc_zero_bytes(out_bytes);
     if (!(*image)->data) {
         CODEC_FREE(*image);
@@ -414,18 +422,12 @@ limg_error_t limg_decompress(limg_compressed_t *compressed,
         return LIMG_ERROR_ALLOCATION_FAILED;
     }
 
-    err = limg_decompress_impl(compressed, *image);
+    err = limg_decompress_into(compressed, *image, out_bytes);
     if (err != LIMG_SUCCESS) {
         limg_free_image(*image);
         *image = NULL;
     }
     return err;
-}
-
-limg_error_t limg_decompress_into(limg_compressed_t *compressed,
-                                  limg_image_t *image)
-{
-    return limg_decompress_impl(compressed, image);
 }
 
 #ifndef ESP_PLATFORM

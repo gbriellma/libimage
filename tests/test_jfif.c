@@ -136,6 +136,44 @@ static void test_streaming(void)
     CHECK(strides, "padded rows give the same file");
 }
 
+/* Alternating extremes at q = 1 give the longest codes the encoder can reach. */
+static void test_max_size(void)
+{
+    int ok = 1;
+    size_t closest = 0;
+    for (int m = 0; m < LIMG_DCT_IDENTITY; m++)
+    for (int ss = 0; ss < 3; ss++) for (int gray = 0; gray < 2; gray++) for (int kind = 0; kind < 3; kind++) {
+        int32_t w = 1 + (int32_t)(next_random() % 40), h = 1 + (int32_t)(next_random() % 40);
+        limg_image_t image = {.width = w, .height = h, .format = gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888,
+                              .data = make_pixels(w, h, 3)};
+        limg_params_t params = {.quality_factor = 0.01f, .dct_method = (limg_dct_method_t)m,
+                                .subsampling = (limg_subsampling_t)ss};
+        size_t length = 0, limit = limg_jfif_max_size(w, h, image.format, &params);
+        for (int32_t i = 0; i < w * h * 3; i++)
+            image.data[i] = kind == 0 ? (uint8_t)next_random() : (next_random() & 1) ? 255 : 0;
+        if (kind == 2) memset(image.data, 0, (size_t)w * h * 3);
+        limg_compressed_t *comp = NULL;
+        limg_jfif_encode_buffer(&image, &params, NULL, 0, &length);
+        ok &= length > 0 && length <= limit;
+        if (length * 100 / limit > closest) closest = length * 100 / limit;
+
+        params.flags = LIMG_FLAG_SKIP_QUANTIZATION;
+        if (limg_compress(&image, &params, &comp) != LIMG_SUCCESS) abort();
+        limit = limg_frame_max_size(comp);
+        uint8_t *frame = malloc(limit);
+        if (!frame) abort();
+        ok &= limg_frame_v4_encode(comp, frame, limit, &length) == LIMG_SUCCESS;
+        free(frame); free(image.data);
+        limg_free_compressed(comp);
+    }
+    CHECK(ok, "no file or frame exceeds the announced maximum (closest .jpg: %zu%%)", closest);
+    limg_params_t params = {.quality_factor = 1};
+    CHECK(limg_jfif_max_size(0, 8, LIMG_FORMAT_RGB888, &params) == 0 &&
+          limg_jfif_max_size(8, 65536, LIMG_FORMAT_RGB888, &params) == 0 &&
+          limg_jfif_max_size(8, 8, LIMG_FORMAT_RGB888, NULL) == 0 && limg_frame_max_size(NULL) == 0,
+          "invalid images have no maximum");
+}
+
 static void test_errors(void)
 {
     uint8_t *pixels = make_pixels(64, 64, 3), *out = malloc(65536);
@@ -220,6 +258,7 @@ int main(void)
 {
     printf("libimage .jpg encoder tests %s\n", limg_version());
     test_streaming();
+    test_max_size();
     test_errors();
     test_quantization();
     printf(g_failures ? "%d .jpg test(s) failed.\n" : "All .jpg tests passed.\n", g_failures);

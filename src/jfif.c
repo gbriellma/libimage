@@ -277,6 +277,34 @@ static void encode_strip(limg_stream_t *s, const uint8_t *pixels, size_t stride,
 
 /* ========== Public API ========== */
 
+/* Marker segments of a color file: 18 + 2 for SOI and APP0, 2 * 69 for DQT, 19
+ * for SOF0, 2 * (33 + 183) for DHT, 14 for SOS and 2 for EOI. */
+#define MAX_HEADER_BYTES 625u
+
+/* The longest block has a DC difference (11-bit code, 11 bits) and 63 levels
+ * (16-bit codes, 10 bits): 1660 bits, or 208 bytes. Stuffing can double them. */
+#define MAX_BLOCK_BYTES  416u
+
+size_t limg_jfif_max_size(int32_t width, int32_t height, limg_format_t format,
+                          const limg_params_t *params)
+{
+    uint64_t mcus, blocks, total;
+    int step_x = 1, step_y = 1;
+
+    if (!params || limg_row_bytes(width, format) == 0 || height <= 0) return 0;
+    if (width > JFIF_MAX_DIMENSION || height > JFIF_MAX_DIMENSION) return 0;
+    if (!limgi_valid_subsampling(params->subsampling)) return 0;
+    if (format != LIMG_FORMAT_GRAY8) {
+        step_x = limgi_chroma_step_x(params->subsampling);
+        step_y = limgi_chroma_step_y(params->subsampling);
+    }
+    mcus = (uint64_t)codec_ceil_div_pos(width, 8 * step_x) *
+           (uint64_t)codec_ceil_div_pos(height, 8 * step_y);
+    blocks = mcus * (uint64_t)(step_x * step_y + (format == LIMG_FORMAT_GRAY8 ? 0 : 2));
+    total = MAX_HEADER_BYTES + blocks * MAX_BLOCK_BYTES;
+    return total <= SIZE_MAX ? (size_t)total : 0;
+}
+
 limg_error_t limg_stream_open(int32_t width, int32_t height, limg_format_t format,
                               const limg_params_t *params, limg_write_fn write, void *context,
                               limg_stream_t **stream)

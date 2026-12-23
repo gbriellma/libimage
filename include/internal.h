@@ -199,11 +199,6 @@ static inline int codec_checked_mul_size(size_t a, size_t b, size_t *out) {
     return 1;
 }
 
-static inline int codec_checked_mul3_size(size_t a, size_t b, size_t c, size_t *out) {
-    size_t ab;
-    return codec_checked_mul_size(a, b, &ab) && codec_checked_mul_size(ab, c, out);
-}
-
 static inline int32_t codec_div_round_symm(int32_t num, int32_t den) {
     if (num >= 0) return (num + den / 2) / den;
     return (num - den / 2) / den;

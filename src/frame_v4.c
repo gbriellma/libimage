@@ -7,6 +7,7 @@
 #define FRAME_V4_FLAGS   (LIMG_FLAG_SKIP_QUANTIZATION | LIMG_FLAG_LEGACY_DECODE)
 #define CRC_OFFSET       (LIMG_FRAME_V4_HEADER_SIZE - 4)
 #define MIN_BLOCK_BYTES  5u     /* DC and end-of-block marker */
+#define MAX_BLOCK_BYTES  191u   /* DC and 63 levels */
 
 static void put_u32(uint8_t *p, uint32_t v)
 {
@@ -51,6 +52,17 @@ static limg_error_t validate(int32_t width, int32_t height, float quality, int m
     return LIMG_SUCCESS;
 }
 
+size_t limg_frame_max_size(const limg_compressed_t *comp)
+{
+    int32_t luma, chroma;
+    uint64_t total;
+    if (!comp || validate(comp->width, comp->height, comp->quality_factor, comp->dct_method,
+                          comp->colorspace, comp->subsampling, &luma, &chroma) != LIMG_SUCCESS)
+        return 0;
+    total = LIMG_FRAME_V4_OVERHEAD + MAX_BLOCK_BYTES * ((uint64_t)luma + 2u * (uint64_t)chroma);
+    return total <= LIMG_FRAME_MAX_PAYLOAD_BYTES ? (size_t)total : 0;
+}
+
 limg_error_t limg_frame_v4_encode(const limg_compressed_t *comp,
                                   uint8_t *out, size_t capacity, size_t *length)
 {
@@ -74,8 +86,8 @@ limg_error_t limg_frame_v4_encode(const limg_compressed_t *comp,
     if (capacity > LIMG_FRAME_MAX_PAYLOAD_BYTES) capacity = LIMG_FRAME_MAX_PAYLOAD_BYTES;
     payload = limg_frame_payload_encode(comp, out + LIMG_FRAME_V4_HEADER_SIZE, (int32_t)capacity);
     if (payload < 0) {
-        /* 191 bytes per block always fit, so what failed was a level beyond int16. */
-        uint64_t largest = 191u * ((uint64_t)luma + 2u * (uint64_t)chroma);
+        /* With this much room, what failed was a level beyond int16. */
+        uint64_t largest = MAX_BLOCK_BYTES * ((uint64_t)luma + 2u * (uint64_t)chroma);
         return capacity < largest ? LIMG_ERROR_BUFFER_TOO_SMALL : LIMG_ERROR_INVALID_FRAME;
     }
 

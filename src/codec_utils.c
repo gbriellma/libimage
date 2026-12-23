@@ -53,6 +53,7 @@ const char* limg_error_string(limg_error_t error) {
         case LIMG_ERROR_WRITE_FAILED:       return "Write failed";
         case LIMG_ERROR_INCOMPLETE_IMAGE:   return "Incomplete image";
         case LIMG_ERROR_CHECKSUM:           return "Checksum mismatch";
+        case LIMG_ERROR_UNSUPPORTED:        return "Unsupported combination of options";
         default:                            return "Unknown error";
     }
 }

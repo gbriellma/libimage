@@ -145,7 +145,7 @@ static void test_strides(void)
         if (!target) abort();
         memset(target, 0xA5, out_stride * h);
         limg_image_t into = {.data = target, .stride = out_stride};
-        out &= limg_decompress_into(comp, &into) == LIMG_SUCCESS;
+        out &= limg_decompress_into(comp, &into, out_stride * h) == LIMG_SUCCESS;
         for (int32_t y = 0; y < h; y++) {
             out &= memcmp(target + out_stride * y, whole->data + out_row * y, out_row) == 0;
             for (size_t i = out_row; i < out_stride; i++) untouched &= target[out_stride * y + i] == 0xA5;
@@ -157,6 +157,33 @@ static void test_strides(void)
     CHECK(in, "padded input rows change nothing, in any format");
     CHECK(out, "decoding into padded rows gives the same pixels");
     CHECK(untouched, "the padding of the output is left alone");
+}
+
+static void test_output_capacity(void)
+{
+    int exact = 1, refused = 1;
+    for (int gray = 0; gray < 2; gray++) for (size_t pad = 0; pad < 4; pad += 3) {
+        limg_image_t image = {.width = 19, .height = 11, .format = gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888};
+        size_t row = limg_row_bytes(19, image.format), need = (row + pad) * 10 + row;
+        limg_params_t params = {.quality_factor = 0.5f, .subsampling = LIMG_SUBSAMP_420};
+        limg_compressed_t *comp = NULL;
+        uint8_t *target = malloc(need);
+        image.data = random_rows(row, row, 11);
+        if (!target || limg_compress(&image, &params, &comp) != LIMG_SUCCESS) abort();
+        exact &= limg_decoded_size(comp) == row * 11;
+        memset(target, 0xA5, need);
+        for (size_t capacity = 0; capacity < need; capacity++) {
+            limg_image_t into = {.data = target, .stride = pad ? row + pad : 0};
+            refused &= limg_decompress_into(comp, &into, capacity) == LIMG_ERROR_BUFFER_TOO_SMALL;
+        }
+        for (size_t i = 0; i < need; i++) refused &= target[i] == 0xA5;
+        limg_image_t into = {.data = target, .stride = pad ? row + pad : 0};
+        exact &= limg_decompress_into(comp, &into, need) == LIMG_SUCCESS;
+        limg_free_compressed(comp);
+        free(target); free(image.data);
+    }
+    CHECK(refused, "decoding refuses a short buffer without touching it");
+    CHECK(exact, "decoding needs exactly the reported size");
 }
 
 int main(void)
@@ -178,6 +205,7 @@ int main(void)
     CHECK(ok, "RGB565 in both byte orders equals its RGB888 expansion");
     test_yuv();
     test_strides();
+    test_output_capacity();
 
     uint8_t pixels[64 * 3] = {0};
     limg_image_t image = {.width = 8, .height = 8, .data = pixels, .stride = 23};

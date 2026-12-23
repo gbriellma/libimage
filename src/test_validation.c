@@ -341,7 +341,7 @@ static void test_frame_roundtrip(void)
         return;
     }
 
-    int capacity = LIMG_FRAME_HEADER_SIZE + 191 * (comp->num_blocks_y + 2 * comp->num_blocks_chroma);
+    int capacity = LIMG_FRAME_MINIMAL_HEADER_SIZE + 191 * (comp->num_blocks_y + 2 * comp->num_blocks_chroma);
     frame_buf = (uint8_t *)calloc(capacity, 1);
     CHECK(frame_buf != NULL, "allocate frame buffer");
     if (!frame_buf) goto cleanup;
@@ -349,16 +349,16 @@ static void test_frame_roundtrip(void)
     CHECK(payload_buf != NULL, "allocate payload buffer");
     if (!payload_buf) goto cleanup;
 
-    frame_len = limg_frame_encode(comp, frame_buf, capacity);
-    CHECK(frame_len > LIMG_FRAME_HEADER_SIZE, "frame encode succeeds");
-    if (frame_len <= LIMG_FRAME_HEADER_SIZE) goto cleanup;
+    frame_len = limg_frame_minimal_encode(comp, frame_buf, capacity);
+    CHECK(frame_len > LIMG_FRAME_MINIMAL_HEADER_SIZE, "frame encode succeeds");
+    if (frame_len <= LIMG_FRAME_MINIMAL_HEADER_SIZE) goto cleanup;
 
     CHECK(frame_buf[0] == LIMG_FRAME_MAGIC, "frame header starts with magic");
     CHECK(frame_buf[1] == LIMG_FRAME_VERSION, "frame header version matches");
     CHECK((int32_t)(((uint32_t)frame_buf[2] << 24) |
                     ((uint32_t)frame_buf[3] << 16) |
                     ((uint32_t)frame_buf[4] << 8) |
-                    (uint32_t)frame_buf[5]) == frame_len - LIMG_FRAME_HEADER_SIZE,
+                    (uint32_t)frame_buf[5]) == frame_len - LIMG_FRAME_MINIMAL_HEADER_SIZE,
           "frame header payload length matches encoded size");
 
     decoded = limg_frame_alloc_compressed(img->width, img->height,
@@ -370,12 +370,12 @@ static void test_frame_roundtrip(void)
     decoded->dct_method = params.dct_method;
     decoded->flags = params.flags;
 
-    CHECK(limg_frame_decode(frame_buf, frame_len, decoded) == frame_len,
+    CHECK(limg_frame_minimal_decode(frame_buf, frame_len, decoded) == frame_len,
           "frame decode succeeds with matching context");
 
-    payload_len = limg_frame_payload_encode(comp, payload_buf,
+    payload_len = limg_frame_payload_encode(comp, 0, payload_buf,
                                             capacity);
-    CHECK(payload_len == frame_len - LIMG_FRAME_HEADER_SIZE,
+    CHECK(payload_len == frame_len - LIMG_FRAME_MINIMAL_HEADER_SIZE,
           "payload-only encode length matches framed payload");
     decoded_payload = limg_frame_alloc_compressed(img->width, img->height,
                                                   params.subsampling, comp->colorspace);
@@ -386,7 +386,7 @@ static void test_frame_roundtrip(void)
     decoded_payload->flags = params.flags;
 
     CHECK(limg_frame_payload_decode(payload_buf,
-                                    payload_len, decoded_payload) == payload_len,
+                                    payload_len, 0, decoded_payload) == payload_len,
           "payload-only decode succeeds with matching context");
 
     y_count = (size_t)comp->num_blocks_y * 64u;
@@ -442,12 +442,12 @@ static void test_frame_rejects_invalid_inputs(void)
         return;
     }
 
-    int capacity = LIMG_FRAME_HEADER_SIZE + 191 * (comp->num_blocks_y + 2 * comp->num_blocks_chroma);
+    int capacity = LIMG_FRAME_MINIMAL_HEADER_SIZE + 191 * (comp->num_blocks_y + 2 * comp->num_blocks_chroma);
     frame_buf = (uint8_t *)calloc(capacity, 1);
     CHECK(frame_buf != NULL, "allocate invalid-frame buffer");
     if (!frame_buf) goto cleanup;
 
-    frame_len = limg_frame_encode(comp, frame_buf, capacity);
+    frame_len = limg_frame_minimal_encode(comp, frame_buf, capacity);
     CHECK(frame_len > 0, "encode frame for invalid input checks");
     if (frame_len <= 0) goto cleanup;
 
@@ -455,7 +455,7 @@ static void test_frame_rejects_invalid_inputs(void)
                                             LIMG_SUBSAMP_444, LIMG_COLORSPACE_GRAYSCALE);
     CHECK(wrong_ctx != NULL, "allocate mismatched frame context");
     if (wrong_ctx) {
-        CHECK(limg_frame_decode(frame_buf, frame_len, wrong_ctx) < 0,
+        CHECK(limg_frame_minimal_decode(frame_buf, frame_len, wrong_ctx) < 0,
               "frame decode rejects mismatched grayscale context");
         limg_free_compressed(wrong_ctx);
         wrong_ctx = NULL;
@@ -466,7 +466,7 @@ static void test_frame_rejects_invalid_inputs(void)
                                             params.subsampling, comp->colorspace);
     CHECK(wrong_ctx != NULL, "allocate valid frame context");
     if (wrong_ctx) {
-        CHECK(limg_frame_decode(frame_buf, frame_len, wrong_ctx) < 0,
+        CHECK(limg_frame_minimal_decode(frame_buf, frame_len, wrong_ctx) < 0,
               "frame decode rejects invalid magic");
         limg_free_compressed(wrong_ctx);
         wrong_ctx = NULL;
@@ -477,7 +477,7 @@ static void test_frame_rejects_invalid_inputs(void)
                                             params.subsampling, comp->colorspace);
     CHECK(wrong_ctx != NULL, "allocate valid frame context for truncation");
     if (wrong_ctx) {
-        CHECK(limg_frame_decode(frame_buf, frame_len - 1, wrong_ctx) < 0,
+        CHECK(limg_frame_minimal_decode(frame_buf, frame_len - 1, wrong_ctx) < 0,
               "frame decode rejects truncated payload");
         limg_free_compressed(wrong_ctx);
     }

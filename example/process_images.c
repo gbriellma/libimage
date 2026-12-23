@@ -241,7 +241,7 @@ double calculate_bitrate(const limg_compressed_t *comp) {
     if (capacity > INT32_MAX) return NAN;
     uint8_t *payload = malloc(capacity);
     if (!payload) return NAN;
-    int32_t bytes = limg_frame_payload_encode(comp, payload, (int32_t)capacity);
+    int32_t bytes = limg_frame_payload_encode(comp, 0, payload, (int32_t)capacity);
     free(payload);
     return bytes < 0 ? NAN : (8.0 * bytes) / ((double)comp->width * comp->height);
 }

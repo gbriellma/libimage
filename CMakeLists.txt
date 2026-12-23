@@ -15,6 +15,7 @@ set(LIBIMAGE_SRCS
     "src/entropy.c"
     "src/frame.c"
     "src/frame_v4.c"
+    "src/huffman_payload.c"
     "src/jfif.c"
     "src/quantization.c"
     "src/utils.c"

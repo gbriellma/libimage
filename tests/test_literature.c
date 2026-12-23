@@ -283,7 +283,7 @@ static void test_saturated_colors_serialize(void)
             limg_params_t params = {.quality_factor = 1.0f, .dct_method = LIMG_DCT_SILVEIRA_J7, .subsampling = MODES[s], .flags = LIMG_FLAG_SKIP_QUANTIZATION};
             limg_compressed_t *comp = NULL;
             if (limg_compress(&image, &params, &comp) != LIMG_SUCCESS ||
-                limg_frame_payload_encode(comp, payload, sizeof(payload)) < 0) ok = 0;
+                limg_frame_payload_encode(comp, 0, payload, sizeof(payload)) < 0) ok = 0;
             limg_free_compressed(comp);
         }
     CHECK(ok, "saturated red and blue serialize with j=7 and no quantization");

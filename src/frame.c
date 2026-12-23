@@ -16,6 +16,7 @@
 
 #include "../include/libimage.h"
 #include "../include/internal.h"
+#include "../include/entropy.h"
 
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
@@ -47,25 +48,25 @@ static inline uint32_t get_u32be(const uint8_t *p)
            (uint32_t)p[3];
 }
 
-int32_t limg_frame_encode(const limg_compressed_t *comp,
+int32_t limg_frame_minimal_encode(const limg_compressed_t *comp,
                           uint8_t *out, int32_t max_len)
 {
     int32_t payload_total;
 
     if (!out) return -1;
-    if (max_len < LIMG_FRAME_HEADER_SIZE) return -1;
+    if (max_len < LIMG_FRAME_MINIMAL_HEADER_SIZE) return -1;
 
-    payload_total = limg_frame_payload_encode(comp, out + LIMG_FRAME_HEADER_SIZE,
-                                              max_len - LIMG_FRAME_HEADER_SIZE);
+    payload_total = limg_frame_payload_encode(comp, 0, out + LIMG_FRAME_MINIMAL_HEADER_SIZE,
+                                              max_len - LIMG_FRAME_MINIMAL_HEADER_SIZE);
     if (payload_total < 0) return -1;
 
     out[0] = LIMG_FRAME_MAGIC;
     out[1] = (comp->flags & LIMG_FLAG_LEGACY_DECODE) ? 2u : LIMG_FRAME_VERSION;
     put_u32be(out + 2, (uint32_t)payload_total);
-    return LIMG_FRAME_HEADER_SIZE + payload_total;
+    return LIMG_FRAME_MINIMAL_HEADER_SIZE + payload_total;
 }
 
-int32_t limg_frame_payload_encode(const limg_compressed_t *comp,
+int32_t limg_frame_payload_encode(const limg_compressed_t *comp, uint32_t frame_flags,
                                   uint8_t *out, int32_t max_len)
 {
     int32_t len_y, len_cb = 0, len_cr = 0, payload_total;
@@ -78,6 +79,14 @@ int32_t limg_frame_payload_encode(const limg_compressed_t *comp,
     if (!limgi_valid_quality_factor(comp->quality_factor)) return -1;
 
     is_gray = (comp->colorspace == LIMG_COLORSPACE_GRAYSCALE);
+
+    if (frame_flags & ~LIMG_FRAME_HUFFMAN) return -1;
+    if (frame_flags & LIMG_FRAME_HUFFMAN) {
+        size_t length = 0;
+        if (!is_gray && (!comp->cb_quantized || !comp->cr_quantized)) return -1;
+        if (limgi_huffman_payload_encode(comp, out, (size_t)max_len, &length) != LIMG_SUCCESS) return -1;
+        return (int32_t)length;
+    }
 
     len_y = limg_rle_encode(comp->y_quantized, comp->num_blocks_y,
                             out, max_len);
@@ -101,7 +110,7 @@ int32_t limg_frame_payload_encode(const limg_compressed_t *comp,
     return payload_total;
 }
 
-int32_t limg_frame_decode(const uint8_t *in, int32_t in_len,
+int32_t limg_frame_minimal_decode(const uint8_t *in, int32_t in_len,
                           limg_compressed_t *comp)
 {
     int32_t payload_total, header_size, decoded_len;
@@ -118,12 +127,12 @@ int32_t limg_frame_decode(const uint8_t *in, int32_t in_len,
     } else if (in[0] == LIMG_FRAME_MAGIC_V2) {
         uint32_t payload_u32;
 
-        if (in_len < (int32_t)LIMG_FRAME_HEADER_SIZE) return -1;
+        if (in_len < (int32_t)LIMG_FRAME_MINIMAL_HEADER_SIZE) return -1;
         if (in[1] != 2u && in[1] != LIMG_FRAME_VERSION) return -1;
         payload_u32 = get_u32be(in + 2);
         if (payload_u32 > LIMG_FRAME_MAX_PAYLOAD_BYTES) return -1;
         payload_total = (int32_t)payload_u32;
-        header_size = (int32_t)LIMG_FRAME_HEADER_SIZE;
+        header_size = (int32_t)LIMG_FRAME_MINIMAL_HEADER_SIZE;
     } else {
         return -1;
     }
@@ -132,7 +141,7 @@ int32_t limg_frame_decode(const uint8_t *in, int32_t in_len,
     if (in_len != header_size + payload_total) return -1;
 
     payload = in + header_size;
-    decoded_len = limg_frame_payload_decode(payload, payload_total, comp);
+    decoded_len = limg_frame_payload_decode(payload, payload_total, 0, comp);
     if (decoded_len != payload_total) return -1;
     if (in[0] == LIMG_FRAME_MAGIC_V1 || in[1] == 2u)
         comp->flags |= LIMG_FLAG_LEGACY_DECODE;
@@ -141,7 +150,7 @@ int32_t limg_frame_decode(const uint8_t *in, int32_t in_len,
     return header_size + payload_total;
 }
 
-int32_t limg_frame_payload_decode(const uint8_t *payload, int32_t payload_len,
+int32_t limg_frame_payload_decode(const uint8_t *payload, int32_t payload_len, uint32_t frame_flags,
                                   limg_compressed_t *comp)
 {
     int32_t consumed = 0, n;
@@ -154,6 +163,13 @@ int32_t limg_frame_payload_decode(const uint8_t *payload, int32_t payload_len,
     if (!limgi_valid_subsampling(comp->subsampling)) return -1;
 
     is_gray = (comp->colorspace == LIMG_COLORSPACE_GRAYSCALE);
+
+    if (frame_flags & ~LIMG_FRAME_HUFFMAN) return -1;
+    if (frame_flags & LIMG_FRAME_HUFFMAN) {
+        if (!is_gray && (!comp->cb_quantized || !comp->cr_quantized)) return -1;
+        return limgi_huffman_payload_decode(payload, (size_t)payload_len, comp) == LIMG_SUCCESS
+                   ? payload_len : -1;
+    }
 
     FRAME_LOGI("decode Y inicio blocks=%ld payload_total=%ld", (long)comp->num_blocks_y, (long)payload_len);
     n = limg_rle_decode(payload + consumed, payload_len - consumed,

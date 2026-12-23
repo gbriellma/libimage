@@ -162,7 +162,7 @@ static void test_max_size(void)
         limit = limg_frame_max_size(comp);
         uint8_t *frame = malloc(limit);
         if (!frame) abort();
-        ok &= limg_frame_v4_encode(comp, frame, limit, &length) == LIMG_SUCCESS;
+        ok &= limg_frame_encode(comp, 0, frame, limit, &length) == LIMG_SUCCESS;
         free(frame); free(image.data);
         limg_free_compressed(comp);
     }

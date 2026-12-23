@@ -65,4 +65,11 @@ void limgi_finish_bits(limgi_writer_t *w);
 /* One block in row order. Its levels must be within the limits above. */
 void limgi_encode_levels(limgi_entropy_t *e, const int32_t levels[64], int component);
 
+/* Compact payload of a frame. The caller has checked the structure. Levels out
+ * of the limits above give LIMG_ERROR_UNSUPPORTED. */
+limg_error_t limgi_huffman_payload_encode(const limg_compressed_t *comp,
+                                          uint8_t *out, size_t capacity, size_t *length);
+limg_error_t limgi_huffman_payload_decode(const uint8_t *payload, size_t length,
+                                          limg_compressed_t *comp);
+
 #endif /* LIMG_ENTROPY_H */

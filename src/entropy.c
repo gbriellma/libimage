@@ -180,7 +180,7 @@ static inline int bit_width(uint32_t value)
 /* A Huffman symbol, then the value itself in its low `size` bits (F.1.2.1). */
 static inline void put_symbol(limgi_entropy_t *e, int ac, int t, int symbol, int32_t value, int size)
 {
-    if (e->frequency) {             /* first pass of the optimization */
+    if (LIMG_ENABLE_OPTIMAL_HUFFMAN && e->frequency) {             /* first pass of the optimization */
         if (e->frequency[ac][t][symbol] != UINT32_MAX) e->frequency[ac][t][symbol]++;
         return;
     }

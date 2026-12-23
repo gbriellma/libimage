@@ -25,7 +25,7 @@ struct limg_stream {
     int luma_x, luma_y;         /* luma blocks per MCU in each direction */
     limg_error_t error;         /* first error; later calls return it */
 
-    void (*dct)(const int32_t *, int32_t *);
+    limgi_kernel_t dct;
     int coefficients;
     uint32_t reciprocal[2][64];
     limgi_entropy_t entropy;
@@ -224,6 +224,7 @@ static limg_error_t open_stream(int32_t width, int32_t height, limg_format_t for
     if (!limgi_valid_format(format)) return LIMG_ERROR_INVALID_COLORSPACE;
     if (!limgi_valid_dct_method(params->dct_method) || params->dct_method == LIMG_DCT_IDENTITY)
         return LIMG_ERROR_INVALID_METHOD;
+    if (!limgi_forward_dct(params->dct_method)) return LIMG_ERROR_UNSUPPORTED;
     if (!limgi_valid_subsampling_option(params->subsampling)) return LIMG_ERROR_INVALID_SUBSAMPLING;
     if (!limgi_valid_coefficients(params->coefficients)) return LIMG_ERROR_INVALID_QUALITY;
 
@@ -254,7 +255,7 @@ static limg_error_t open_stream(int32_t width, int32_t height, limg_format_t for
     for (int t = 0; t < 2; t++) {
         limgi_quant_reciprocals(tables->quant[t], params->dct_method, s->reciprocal[t]);
         for (int ac = 0; ac < 2; ac++) {
-            if (counted) limgi_optimal_huffman(&tables->spec[ac][t], frequency[ac][t]);
+            if (LIMG_ENABLE_OPTIMAL_HUFFMAN && counted) limgi_optimal_huffman(&tables->spec[ac][t], frequency[ac][t]);
             limgi_build_codes(&s->entropy.codes[ac][t], &tables->spec[ac][t]);
         }
     }
@@ -373,7 +374,8 @@ limg_error_t limg_jfif_encode(const limg_image_t *image, const limg_params_t *pa
     if (!image || !image->data || !params) return LIMG_ERROR_NULL_POINTER;
     if (params->flags & LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN) {
         /* Nobody else could know the tables. */
-        if (params->flags & LIMG_FLAG_JPG_OMIT_HUFFMAN_TABLES) return LIMG_ERROR_UNSUPPORTED;
+        if (!LIMG_ENABLE_OPTIMAL_HUFFMAN || (params->flags & LIMG_FLAG_JPG_OMIT_HUFFMAN_TABLES))
+            return LIMG_ERROR_UNSUPPORTED;
         return encode_optimized(image, params, write, context);
     }
     error = limg_stream_open(image->width, image->height, image->format, params,

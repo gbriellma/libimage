@@ -33,6 +33,8 @@ BENCH    = test_apps/esp32_bench
 REF_BIN  = $(BIN_DIR)/esp32_reference
 ESP_SRC  = tests/test_no_psram.c
 ESP_BIN  = $(BIN_DIR)/test_no_psram
+RED_SRC  = tests/test_reduced_build.c
+RED_BIN  = $(BIN_DIR)/test_reduced_build
 HEADERS  = $(wildcard include/*.h $(SRC_DIR)/*.h)
 
 # -- Build rules --------------------------------------------------------
@@ -66,10 +68,10 @@ $(BIN_DIR)/example: example/example.c $(LIBRARY)
 $(BIN_DIR)/process_images: example/process_images.c $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 
-test: $(TEST_BIN) $(LIT_BIN) $(JFIF_BIN) $(FMT_BIN) $(OPT_BIN) $(V4_BIN) $(ESP_BIN) $(REF_BIN)
+test: $(TEST_BIN) $(LIT_BIN) $(JFIF_BIN) $(FMT_BIN) $(OPT_BIN) $(V4_BIN) $(ESP_BIN) $(RED_BIN) $(REF_BIN)
 
 # Build and run every test; stops at the first failing suite.
-check: test check-symbols
+check: test check-symbols check-reduced
 	./$(TEST_BIN)
 	./$(LIT_BIN)
 	./$(JFIF_BIN)
@@ -102,6 +104,19 @@ $(OPT_BIN): $(OPT_SRC) $(LIBRARY)
 $(V4_BIN): $(V4_SRC) $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 	@echo "  Test compiled: $@"
+
+# Everything optional off but one transform; the linker must drop the others.
+REDUCED = $(foreach part,LOEFFLER MATRIX SILVEIRA IDENTITY LEGACY OPTIMAL_HUFFMAN PROFILING,-DLIMG_ENABLE_$(part)=0)
+$(RED_BIN): $(RED_SRC) $(LIB_SRCS) $(HEADERS)
+	@mkdir -p $(BIN_DIR)
+	$(CC) $(CFLAGS) $(REDUCED) -ffunction-sections -fdata-sections $< $(LIB_SRCS) -Wl,--gc-sections -lm -o $@
+	@echo "  Test compiled: $@"
+
+check-reduced: $(RED_BIN)
+	./$(RED_BIN)
+	@! nm $(RED_BIN) | grep -E 'dct_(loeffler|matrix|silveira|identity)|legacy_2d|optimal_huffman' || \
+		{ echo "[FAIL] parts left out are still linked"; exit 1; }
+	@echo "[ok] parts left out are not linked"
 
 # Every global symbol must carry a library prefix, and the shared library must
 # export only the public one, so that no other project can clash with it.
@@ -136,4 +151,4 @@ $(ESP_BIN): $(ESP_SRC) $(LIB_SRCS) $(HEADERS) $(wildcard tests/esp_stub/*.h test
 clean:
 	rm -rf $(BUILD_DIR) $(BIN_DIR)
 
-.PHONY: all clean test check check-symbols check-interop esp32-reference shared examples
+.PHONY: all clean test check check-symbols check-reduced check-interop esp32-reference shared examples

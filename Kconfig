@@ -1,0 +1,46 @@
+menu "libimage"
+
+    config LIMG_ENABLE_LOEFFLER
+        bool "Loeffler DCT"
+        default y
+        help
+            The default transform, exact, in floating point.
+
+    config LIMG_ENABLE_MATRIX
+        bool "Matrix DCT"
+        default y
+        help
+            The definition of the DCT, exact and slow. A reference for tests.
+
+    config LIMG_ENABLE_RDCT
+        bool "RDCT (Cintra and Bayer, 2011)"
+        default y
+        help
+            Approximate transform with integer additions only.
+
+    config LIMG_ENABLE_SILVEIRA
+        bool "Transforms of Silveira et al. (2022), j=3 and j=7"
+        default y
+
+    config LIMG_ENABLE_IDENTITY
+        bool "Identity transform"
+        default y
+        help
+            Only for tests of the other stages.
+
+    config LIMG_ENABLE_LEGACY
+        bool "Decode data from frames v1 and v2"
+        default y
+
+    config LIMG_ENABLE_OPTIMAL_HUFFMAN
+        bool "Optimized Huffman tables for .jpg files"
+        default y
+
+    config LIMG_ENABLE_PROFILING
+        bool "Measure the time of the transforms"
+        default y
+        help
+            Reads the clock twice per block to fill the dct_kernel_* and
+            idct_kernel_* fields.
+
+endmenu

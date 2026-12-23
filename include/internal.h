@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "libimage.h"
+#include "config.h"
 
 /* Large buffers prefer PSRAM on ESP32 and fall back to internal RAM, so that
  * boards without PSRAM still work with images that fit. */
@@ -105,8 +106,10 @@ void limgi_idct_silveira_j7_legacy_2d(const int32_t *input, int32_t *output);
 void limgi_dct_identity_2d(const int32_t *input, int32_t *output);
 void limgi_idct_identity_2d(const int32_t *input, int32_t *output);
 
-/* Forward 2-D kernel of a valid method. */
-void (*limgi_forward_dct(limg_dct_method_t method))(const int32_t *, int32_t *);
+/* 2-D kernels of a method, or NULL if this build leaves it out. */
+typedef void (*limgi_kernel_t)(const int32_t *in, int32_t *out);
+limgi_kernel_t limgi_forward_dct(limg_dct_method_t method);
+limgi_kernel_t limgi_inverse_dct(limg_dct_method_t method, int legacy);
 
 /* ========== Quantization Functions ========== */
 /* Largest dequantized magnitude. 8-bit samples produce at most 2^15 (j=7 DC),

@@ -28,4 +28,11 @@ idf_component_register(
     REQUIRES heap esp_timer
 )
 
+# Options that menuconfig turned off (see Kconfig and include/config.h)
+foreach(option LOEFFLER MATRIX RDCT SILVEIRA IDENTITY LEGACY OPTIMAL_HUFFMAN PROFILING)
+    if(NOT CONFIG_LIMG_ENABLE_${option})
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE LIMG_ENABLE_${option}=0)
+    endif()
+endforeach()
+
 target_link_libraries(${COMPONENT_LIB} PUBLIC m)

@@ -50,7 +50,7 @@ typedef enum {
     LIMG_ERROR_WRITE_FAILED        = -10,  /* the output callback reported an error */
     LIMG_ERROR_INCOMPLETE_IMAGE    = -11,  /* stream closed before its last row */
     LIMG_ERROR_CHECKSUM            = -12,  /* frame v4 damaged in transit */
-    LIMG_ERROR_UNSUPPORTED         = -13   /* valid options that cannot be combined */
+    LIMG_ERROR_UNSUPPORTED         = -13   /* options that cannot be combined, or left out of this build */
 } limg_error_t;
 
 /* ======================== DCT methods ======================== */
@@ -181,7 +181,7 @@ typedef struct {
     int32_t *cr_coeffs;             /* NULL for grayscale */
     int32_t *cr_quantized;          /* NULL for grayscale */
 
-    uint32_t dct_kernel_us;         /* ESP-only profiling: accumulated forward DCT time */
+    uint32_t dct_kernel_us;         /* ESP-only profiling (see config.h): accumulated forward DCT time */
     uint32_t idct_kernel_us;        /* output written by limg_decompress (not const) */
     uint32_t dct_kernel_calls;      /* Number of 8x8 forward transform calls */
     uint32_t idct_kernel_calls;     /* output written by limg_decompress (not const) */

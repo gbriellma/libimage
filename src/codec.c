@@ -11,6 +11,7 @@
 #include <time.h>
 #endif
 
+#if LIMG_ENABLE_PROFILING
 static void codec_profile_add(uint32_t *elapsed_us, uint32_t *calls,
                               int64_t t0, int64_t t1)
 {
@@ -26,7 +27,7 @@ static void codec_profile_add(uint32_t *elapsed_us, uint32_t *calls,
     }
 }
 
-static void codec_profile_dct_call(void (*dct_func)(const int32_t*, int32_t*),
+static void codec_profile_dct_call(limgi_kernel_t dct_func,
                                    const int32_t *input, int32_t *output,
                                    limg_compressed_t *profile)
 {
@@ -36,7 +37,7 @@ static void codec_profile_dct_call(void (*dct_func)(const int32_t*, int32_t*),
                       t0, codec_time_us());
 }
 
-static void codec_profile_idct_call(void (*idct_func)(const int32_t*, int32_t*),
+static void codec_profile_idct_call(limgi_kernel_t idct_func,
                                     const int32_t *input, int32_t *output,
                                     limg_compressed_t *profile)
 {
@@ -45,16 +46,61 @@ static void codec_profile_idct_call(void (*idct_func)(const int32_t*, int32_t*),
     codec_profile_add(&profile->idct_kernel_us, &profile->idct_kernel_calls,
                       t0, codec_time_us());
 }
+#else
+#define codec_profile_dct_call(kernel, in, out, profile)  ((void)(profile), (kernel)((in), (out)))
+#define codec_profile_idct_call(kernel, in, out, profile) ((void)(profile), (kernel)((in), (out)))
+#endif
 
-void (*limgi_forward_dct(limg_dct_method_t method))(const int32_t *, int32_t *)
+limgi_kernel_t limgi_forward_dct(limg_dct_method_t method)
 {
     switch (method) {
+#if LIMG_ENABLE_LOEFFLER
+        case LIMG_DCT_LOEFFLER:    return limgi_dct_loeffler_2d;
+#endif
+#if LIMG_ENABLE_MATRIX
         case LIMG_DCT_MATRIX:      return limgi_dct_matrix_2d;
+#endif
+#if LIMG_ENABLE_RDCT
         case LIMG_DCT_RDCT:        return limgi_dct_rdct_2d;
+#endif
+#if LIMG_ENABLE_SILVEIRA
         case LIMG_DCT_SILVEIRA_J3: return limgi_dct_silveira_j3_2d;
         case LIMG_DCT_SILVEIRA_J7: return limgi_dct_silveira_j7_2d;
+#endif
+#if LIMG_ENABLE_IDENTITY
         case LIMG_DCT_IDENTITY:    return limgi_dct_identity_2d;
-        default:                   return limgi_dct_loeffler_2d;
+#endif
+        default:                   return NULL;
+    }
+}
+
+#if LIMG_ENABLE_LEGACY
+#define INVERSE(name) (legacy ? limgi_idct_##name##_legacy_2d : limgi_idct_##name##_2d)
+#else
+#define INVERSE(name) (legacy ? NULL : limgi_idct_##name##_2d)
+#endif
+
+limgi_kernel_t limgi_inverse_dct(limg_dct_method_t method, int legacy)
+{
+    (void)legacy;       /* unused if no transform is included */
+    switch (method) {
+#if LIMG_ENABLE_LOEFFLER
+        case LIMG_DCT_LOEFFLER:    return INVERSE(loeffler);
+#endif
+#if LIMG_ENABLE_MATRIX
+        case LIMG_DCT_MATRIX:      return INVERSE(matrix);
+#endif
+#if LIMG_ENABLE_RDCT
+        case LIMG_DCT_RDCT:        return INVERSE(rdct);
+#endif
+#if LIMG_ENABLE_SILVEIRA
+        case LIMG_DCT_SILVEIRA_J3: return INVERSE(silveira_j3);
+        case LIMG_DCT_SILVEIRA_J7: return INVERSE(silveira_j7);
+#endif
+#if LIMG_ENABLE_IDENTITY
+        case LIMG_DCT_IDENTITY:    return limgi_idct_identity_2d;
+#endif
+        default:                   return NULL;
     }
 }
 
@@ -67,6 +113,7 @@ limg_error_t limg_compress(const limg_image_t *image,
     limg_subsampling_t subsamp;
     limg_colorspace_t colorspace;
     limgi_source_t source;
+    limgi_kernel_t dct_func;
     limg_error_t error;
     float quality;
     size_t luma_elems, chroma_elems, luma_bytes, chroma_bytes;
@@ -78,6 +125,8 @@ limg_error_t limg_compress(const limg_image_t *image,
     if (!limgi_valid_format(image->format)) return LIMG_ERROR_INVALID_COLORSPACE;
     if (!limgi_valid_subsampling_option(params->subsampling)) return LIMG_ERROR_INVALID_SUBSAMPLING;
     if (!limgi_valid_coefficients(params->coefficients)) return LIMG_ERROR_INVALID_QUALITY;
+    dct_func = limgi_forward_dct(params->dct_method);
+    if (!dct_func) return LIMG_ERROR_UNSUPPORTED;
     error = limgi_read_quality(params, &quality);
     if (error != LIMG_SUCCESS) return error;
 
@@ -164,7 +213,6 @@ limg_error_t limg_compress(const limg_image_t *image,
     if (skip_q)
         for (int i = 0; i < 64; i++) steps[0][i] = steps[1][i] = 1;
 
-    void (*dct_func)(const int32_t*, int32_t*) = limgi_forward_dct(params->dct_method);
 
     /* Process luma blocks */
     for (int32_t j = 0; j < by; j++) {
@@ -205,7 +253,7 @@ limg_error_t limg_compress(const limg_image_t *image,
 
 /* Every coefficient passes through limgi_dequantize(), whose saturation protects the
  * inverse transform even when quantization is skipped. */
-static void decode_block(void (*idct_func)(const int32_t*, int32_t*),
+static void decode_block(limgi_kernel_t idct_func,
                          const int32_t *quantized, const int32_t table[64],
                          int32_t *output, limg_compressed_t *profile)
 {
@@ -228,7 +276,8 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
                                   limg_image_t *img, size_t capacity)
 {
     int32_t w, h, bx, by, expected_luma, expected_chroma;
-    int is_gray, skip_q;
+    int is_gray, skip_q, legacy;
+    limgi_kernel_t idct_func;
     size_t stride, row_bytes;
     limg_format_t format;
     limg_subsampling_t subsamp;
@@ -260,6 +309,10 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
     if (!is_gray && (!compressed->cb_quantized || !compressed->cr_quantized))
         return LIMG_ERROR_NULL_POINTER;
 
+    legacy = (compressed->flags & LIMG_FLAG_LEGACY_DECODE) != 0;
+    idct_func = limgi_inverse_dct(compressed->dct_method, legacy);
+    if (!idct_func) return LIMG_ERROR_UNSUPPORTED;
+
     if (!img->data) return LIMG_ERROR_NULL_POINTER;
     format = is_gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888;
     row_bytes = limg_row_bytes(w, format);
@@ -281,26 +334,11 @@ limg_error_t limg_decompress_into(limg_compressed_t *compressed,
     int32_t steps[2][64];
     limgi_kernel_steps(tables, compressed->quality_factor, compressed->dct_method, steps);
 
-    void (*idct_func)(const int32_t*, int32_t*);
-    switch (compressed->dct_method) {
-        case LIMG_DCT_MATRIX:      idct_func = limgi_idct_matrix_2d;       break;
-        case LIMG_DCT_RDCT:        idct_func = limgi_idct_rdct_2d;         break;
-        case LIMG_DCT_SILVEIRA_J3: idct_func = limgi_idct_silveira_j3_2d;  break;
-        case LIMG_DCT_SILVEIRA_J7: idct_func = limgi_idct_silveira_j7_2d;  break;
-        case LIMG_DCT_IDENTITY:    idct_func = limgi_idct_identity_2d;     break;
-        default:                   idct_func = limgi_idct_loeffler_2d;     break;
-    }
-
-    if (compressed->flags & LIMG_FLAG_LEGACY_DECODE) {
+    if (LIMG_ENABLE_LEGACY && legacy) {
         int32_t base[2][64];
         limgi_base_steps(tables, base);
         for (int t = 0; t < 2; t++)
             limgi_legacy_quant_table(base[t], compressed->quality_factor, compressed->dct_method, steps[t]);
-        if (compressed->dct_method == LIMG_DCT_LOEFFLER) idct_func = limgi_idct_loeffler_legacy_2d;
-        if (compressed->dct_method == LIMG_DCT_MATRIX) idct_func = limgi_idct_matrix_legacy_2d;
-        if (compressed->dct_method == LIMG_DCT_RDCT) idct_func = limgi_idct_rdct_legacy_2d;
-        if (compressed->dct_method == LIMG_DCT_SILVEIRA_J3) idct_func = limgi_idct_silveira_j3_legacy_2d;
-        if (compressed->dct_method == LIMG_DCT_SILVEIRA_J7) idct_func = limgi_idct_silveira_j7_legacy_2d;
     }
 
     if (skip_q)

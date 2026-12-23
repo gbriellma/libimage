@@ -372,6 +372,8 @@ limg_error_t limg_jfif_encode(const limg_image_t *image, const limg_params_t *pa
     limg_error_t error;
 
     if (!image || !image->data || !params) return LIMG_ERROR_NULL_POINTER;
+    if (image->stride != 0 && image->stride < limg_row_bytes(image->width, image->format))
+        return LIMG_ERROR_INVALID_DIMENSIONS;
     if (params->flags & LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN) {
         /* Nobody else could know the tables. */
         if (!LIMG_ENABLE_OPTIMAL_HUFFMAN || (params->flags & LIMG_FLAG_JPG_OMIT_HUFFMAN_TABLES))

@@ -211,7 +211,11 @@ int main(void)
     limg_image_t image = {.width = 8, .height = 8, .data = pixels, .stride = 23};
     limg_params_t params = {.quality_factor = 1};
     limg_compressed_t *comp = NULL;
-    CHECK(limg_compress(&image, &params, &comp) == LIMG_ERROR_INVALID_DIMENSIONS && comp == NULL,
+    limg_params_t optimized = {.quality_factor = 1, .flags = LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN};
+    size_t length;
+    CHECK(limg_compress(&image, &params, &comp) == LIMG_ERROR_INVALID_DIMENSIONS && comp == NULL &&
+          limg_jfif_encode_buffer(&image, &params, NULL, 0, &length) == LIMG_ERROR_INVALID_DIMENSIONS &&
+          limg_jfif_encode_buffer(&image, &optimized, NULL, 0, &length) == LIMG_ERROR_INVALID_DIMENSIONS,
           "a stride shorter than the row is rejected");
     image.stride = 0;
     image.format = (limg_format_t)6;

@@ -330,6 +330,9 @@ static jpeg_error_t jpeg_decompress_impl(jpeg_compressed_t *compressed,
         legacy_quant_table(Q50_CHROMA, compressed->quality_factor, compressed->dct_method, quant_chroma);
         if (compressed->dct_method == JPEG_DCT_LOEFFLER) idct_func = idct_loeffler_legacy_2d;
         if (compressed->dct_method == JPEG_DCT_MATRIX) idct_func = idct_matrix_legacy_2d;
+        if (compressed->dct_method == JPEG_DCT_RDCT) idct_func = idct_rdct_legacy_2d;
+        if (compressed->dct_method == JPEG_DCT_SILVEIRA_J3) idct_func = idct_silveira_j3_legacy_2d;
+        if (compressed->dct_method == JPEG_DCT_SILVEIRA_J7) idct_func = idct_silveira_j7_legacy_2d;
     }
 
     if (is_gray) {

@@ -90,12 +90,15 @@ void idct_matrix_2d(const int32_t *input, int32_t *output);
 /* ========== DCT Functions - RDCT (Cintra-Bayer 2011) ========== */
 void dct_rdct_2d(const int32_t *input, int32_t *output);
 void idct_rdct_2d(const int32_t *input, int32_t *output);
+void idct_rdct_legacy_2d(const int32_t *input, int32_t *output);
 
 /* ========== DCT Functions - Silveira et al. 2022 ========== */
 void dct_silveira_j3_2d(const int32_t *input, int32_t *output);
 void idct_silveira_j3_2d(const int32_t *input, int32_t *output);
+void idct_silveira_j3_legacy_2d(const int32_t *input, int32_t *output);
 void dct_silveira_j7_2d(const int32_t *input, int32_t *output);
 void idct_silveira_j7_2d(const int32_t *input, int32_t *output);
+void idct_silveira_j7_legacy_2d(const int32_t *input, int32_t *output);
 
 /* ========== DCT Functions - Identity Transform ========== */
 void dct_identity_2d(const int32_t *input, int32_t *output);

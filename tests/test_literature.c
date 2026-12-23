@@ -128,6 +128,37 @@ static void test_forward_matches_matrix(const method_t *m)
           "%s: forward equals the published matrix (max error %.4f)", m->name, worst);
 }
 
+static void test_inverse_is_correctly_rounded(const method_t *m)
+{
+    double t[8][8], norm[8], worst = 0.0;
+    published_matrix(m, t);
+    for (int k = 0; k < 8; k++) {
+        norm[k] = 0.0;
+        for (int n = 0; n < 8; n++) norm[k] += t[k][n] * t[k][n];
+        norm[k] *= m->scale;
+    }
+
+    for (int trial = 0; trial < 2000; trial++) {
+        int32_t pixels[64], coeffs[64], out[64];
+        for (int i = 0; i < 64; i++) pixels[i] = random_in(-128, 127);
+        m->forward(pixels, coeffs);
+        /* Perturb the spectrum the way quantization does. The step is coprime
+         * to every row norm, so an intermediate rounding cannot hide. */
+        for (int i = 0; i < 64; i++) coeffs[i] = coeffs[i] / 37 * 37;
+        m->inverse(coeffs, out);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++) {
+                double sum = 0.0;
+                for (int u = 0; u < 8; u++)
+                    for (int v = 0; v < 8; v++)
+                        sum += t[u][y] / norm[u] * coeffs[u * 8 + v] * t[v][x] / norm[v];
+                worst = fmax(worst, fabs(out[y * 8 + x] - sum));
+            }
+    }
+    CHECK(worst <= 0.501,
+          "%s: inverse rounds only once (max error %.4f)", m->name, worst);
+}
+
 /* Figures of merit of [SIL] Section 3, computed from the kernel's own output. */
 static void test_figures_of_merit(const method_t *m)
 {
@@ -341,6 +372,7 @@ int main(void)
 
     for (int m = 0; m < NUM_METHODS; m++) {
         test_forward_matches_matrix(&METHODS[m]);
+        test_inverse_is_correctly_rounded(&METHODS[m]);
         test_figures_of_merit(&METHODS[m]);
     }
     test_jpeg_tables();

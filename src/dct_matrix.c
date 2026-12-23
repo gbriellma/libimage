@@ -57,15 +57,15 @@ void idct_matrix_1d(const int32_t *in, int32_t *out)
 
 void dct_matrix_2d(const int32_t *in, int32_t *out)
 {
-    transform_float_2d(in, out, forward, 1.0f, 0, 0);
+    transform_float_2d(in, out, forward, 1.0f, 0);
 }
 
 void idct_matrix_2d(const int32_t *in, int32_t *out)
 {
-    transform_float_2d(in, out, inverse, 1.0f, 1, 0);
+    transform_float_2d(in, out, inverse, 1.0f, 1);
 }
 
 void idct_matrix_legacy_2d(const int32_t *in, int32_t *out)
 {
-    transform_float_2d(in, out, inverse, 1.0f, 1, 1);
+    inverse_float_legacy_2d(in, out, inverse);
 }

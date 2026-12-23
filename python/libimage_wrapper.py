@@ -7,6 +7,7 @@ API notes:
   - frame transport uses a 6-byte header [0xA7][version][len_be32]
   - decode context for frames is supplied by the caller
   - Grayscale: cb/cr pointers may be NULL
+  - encode_jpeg returns a standard .jpg; encode_frame/decode_frame use frame v4
 
 Usage:
     from libimage_wrapper import LibImage
@@ -38,6 +39,9 @@ JPEG_ERROR_INVALID_FRAME = -6
 JPEG_ERROR_BUFFER_TOO_SMALL = -7
 JPEG_ERROR_INVALID_SUBSAMPLING = -8
 JPEG_ERROR_INVALID_QUALITY = -9
+JPEG_ERROR_WRITE_FAILED = -10
+JPEG_ERROR_INCOMPLETE_IMAGE = -11
+JPEG_ERROR_CHECKSUM = -12
 
 JPEG_DCT_LOEFFLER = 0
 JPEG_DCT_MATRIX = 1
@@ -54,6 +58,7 @@ JPEG_SUBSAMP_422 = 1
 JPEG_SUBSAMP_420 = 2
 
 JPEG_FRAME_HEADER_SIZE = 6
+JPEG_FRAME_V4_OVERHEAD = 30
 JPEG_FLAG_SKIP_QUANTIZATION = (1 << 0)
 JPEG_FLAG_KEEP_COEFFS = (1 << 1)
 JPEG_FLAG_LEGACY_DECODE = (1 << 2)
@@ -206,6 +211,26 @@ class LibImage:
         L.jpeg_frame_alloc_compressed.argtypes = [
             ctypes.c_int32, ctypes.c_int32,
             ctypes.c_int32, ctypes.c_int32,  # subsampling, colorspace
+        ]
+
+        L.jpeg_encode_jfif_buffer.restype = ctypes.c_int32
+        L.jpeg_encode_jfif_buffer.argtypes = [
+            ctypes.POINTER(_JpegImage), ctypes.POINTER(_JpegParams),
+            ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+
+        L.jpeg_frame_v4_encode.restype = ctypes.c_int32
+        L.jpeg_frame_v4_encode.argtypes = [
+            ctypes.POINTER(_JpegCompressed),
+            ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+
+        L.jpeg_frame_v4_decode.restype = ctypes.c_int32
+        L.jpeg_frame_v4_decode.argtypes = [
+            ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+            ctypes.POINTER(ctypes.POINTER(_JpegCompressed)),
         ]
 
         L.jpeg_cobs_encode.restype = ctypes.c_int32
@@ -378,6 +403,81 @@ class LibImage:
 
         self._lib.jpeg_free_compressed(comp_ptr)
         return result
+
+    # ----------------------------------------------------------------
+    #  standard .jpg output and self-describing frames
+    # ----------------------------------------------------------------
+    def _check(self, err: int, function: str) -> None:
+        if err != JPEG_SUCCESS:
+            message = self._lib.jpeg_error_string(err).decode()
+            raise RuntimeError(f"{function} failed: {message} (code {err})")
+
+    def _image_and_params(self, pixels, quality_factor, dct_method, subsampling):
+        """Describe an (h, w) or (h, w, 3) uint8 array. Keep the array alive."""
+        pixels = np.ascontiguousarray(pixels)
+        if pixels.dtype != np.uint8 or not (
+                pixels.ndim == 2 or (pixels.ndim == 3 and pixels.shape[2] == 3)):
+            raise ValueError("Expected a uint8 array of shape (h, w) or (h, w, 3)")
+        colorspace = JPEG_COLORSPACE_GRAYSCALE if pixels.ndim == 2 else JPEG_COLORSPACE_RGB
+        _block_counts(pixels.shape[1], pixels.shape[0], colorspace, subsampling)
+        image = _JpegImage(pixels.shape[1], pixels.shape[0], colorspace,
+                           pixels.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)))
+        params = _JpegParams(quality_factor, self._resolve_method(dct_method), subsampling, 0)
+        return pixels, image, params
+
+    def encode_jpeg(self, pixels: np.ndarray, quality_factor: float = 0.5,
+                    dct_method: str = "loeffler",
+                    subsampling: int = JPEG_SUBSAMP_420) -> bytes:
+        """Return the contents of a standard .jpg file."""
+        pixels, image, params = self._image_and_params(
+            pixels, quality_factor, dct_method, subsampling)
+        length = ctypes.c_size_t()
+        err = self._lib.jpeg_encode_jfif_buffer(
+            ctypes.byref(image), ctypes.byref(params), None, 0, ctypes.byref(length))
+        if err != JPEG_ERROR_BUFFER_TOO_SMALL:
+            self._check(err, "jpeg_encode_jfif_buffer")
+        buf = (ctypes.c_uint8 * length.value)()
+        self._check(self._lib.jpeg_encode_jfif_buffer(
+            ctypes.byref(image), ctypes.byref(params), buf, length, ctypes.byref(length)),
+            "jpeg_encode_jfif_buffer")
+        return bytes(buf)
+
+    def encode_frame(self, pixels: np.ndarray, quality_factor: float = 0.5,
+                     dct_method: str = "loeffler",
+                     subsampling: int = JPEG_SUBSAMP_420) -> bytes:
+        """Compress an image into a self-describing frame (v4)."""
+        pixels, image, params = self._image_and_params(
+            pixels, quality_factor, dct_method, subsampling)
+        comp = ctypes.POINTER(_JpegCompressed)()
+        self._check(self._lib.jpeg_compress(
+            ctypes.byref(image), ctypes.byref(params), ctypes.byref(comp)), "jpeg_compress")
+        try:
+            blocks = comp.contents.num_blocks_y + 2 * comp.contents.num_blocks_chroma
+            buf = (ctypes.c_uint8 * (JPEG_FRAME_V4_OVERHEAD + 191 * blocks))()
+            length = ctypes.c_size_t()
+            self._check(self._lib.jpeg_frame_v4_encode(
+                comp, buf, len(buf), ctypes.byref(length)), "jpeg_frame_v4_encode")
+            return bytes(memoryview(buf)[:length.value])
+        finally:
+            self._lib.jpeg_free_compressed(comp)
+
+    def decode_frame(self, data: bytes) -> np.ndarray:
+        """Decode a self-describing frame (v4) into an (h, w) or (h, w, 3) array."""
+        buf = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
+        comp = ctypes.POINTER(_JpegCompressed)()
+        self._check(self._lib.jpeg_frame_v4_decode(buf, len(data), ctypes.byref(comp)),
+                    "jpeg_frame_v4_decode")
+        image = ctypes.POINTER(_JpegImage)()
+        try:
+            self._check(self._lib.jpeg_decompress(comp, ctypes.byref(image)), "jpeg_decompress")
+            result = image.contents
+            shape = ((result.height, result.width)
+                     if result.colorspace == JPEG_COLORSPACE_GRAYSCALE
+                     else (result.height, result.width, 3))
+            return np.ctypeslib.as_array(result.data, shape=shape).copy()
+        finally:
+            self._lib.jpeg_free_image(image)
+            self._lib.jpeg_free_compressed(comp)
 
     # ----------------------------------------------------------------
     #  full pipeline: compress + decompress (round-trip)

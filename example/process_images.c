@@ -9,6 +9,8 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include <errno.h>
+#include <sys/stat.h>
 
 /* BMP file structures */
 #pragma pack(push, 1)
@@ -360,9 +362,10 @@ void process_batch(char *const images[], int n, float k,
     printf("║  Processing: %-44s ║\n", name);
     printf("╚═══════════════════════════════════════════════════════════╝\n");
     
-    char cmd[300];
-    snprintf(cmd, sizeof(cmd), "mkdir -p %s", outdir);
-    system(cmd);
+    if (mkdir(outdir, 0755) != 0 && errno != EEXIST) {
+        perror(outdir);
+        return;
+    }
     
     printf("Output: %s/\n", outdir);
     printf("Images: %d\n", n);

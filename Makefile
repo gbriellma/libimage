@@ -134,6 +134,20 @@ check-interop: $(INTEROP_BIN)
 $(INTEROP_BIN): tests/test_libjpeg.c $(LIBRARY)
 	$(CC) $(CFLAGS) -Isrc $< $(LIBRARY) -ljpeg -lm -o $@
 
+# Damaged input for the decoders, for FUZZ_SECONDS. `make fuzz SEED=n` repeats a run.
+FUZZ_SECONDS = 20
+FUZZ_FLAGS   = -g -O1 -Iinclude -Isrc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all
+
+fuzz: tests/fuzz.c $(LIB_SRCS) $(HEADERS)
+	@mkdir -p $(BIN_DIR)
+	$(CC) $(FUZZ_FLAGS) $< $(LIB_SRCS) -lm -o $(BIN_DIR)/fuzz
+	./$(BIN_DIR)/fuzz $(FUZZ_SECONDS) $(SEED)
+
+fuzz-clang: tests/fuzz.c $(LIB_SRCS) $(HEADERS)
+	@mkdir -p $(BIN_DIR)
+	clang $(FUZZ_FLAGS) -fsanitize=fuzzer -DFUZZ_WITH_LIBFUZZER $< $(LIB_SRCS) -lm -o $(BIN_DIR)/fuzz_clang
+	./$(BIN_DIR)/fuzz_clang -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -artifact_prefix=$(BIN_DIR)/
+
 # Expected output of the ESP32 benchmark. Run after changing the encoder.
 esp32-reference: $(REF_BIN)
 	./$(REF_BIN) > $(BIN_DIR)/reference.h
@@ -151,4 +165,4 @@ $(ESP_BIN): $(ESP_SRC) $(LIB_SRCS) $(HEADERS) $(wildcard tests/esp_stub/*.h test
 clean:
 	rm -rf $(BUILD_DIR) $(BIN_DIR)
 
-.PHONY: all clean test check check-symbols check-reduced check-interop esp32-reference shared examples
+.PHONY: all clean test check check-symbols check-reduced check-interop fuzz fuzz-clang esp32-reference shared examples

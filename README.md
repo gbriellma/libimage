@@ -22,8 +22,6 @@ can swap the transform and measure its effect on quality, size, and time.
 - Python bindings through `ctypes`, and an ESP-IDF component.
 - Transforms, tables, and figures of merit [tested against the original papers](#conformance).
 
-> Version 3 renames the API. See [Migrating from 2.x](#migrating-from-2x).
->
 > `libimage` writes `.jpg` files but does not read them. It also has a simpler
 > format of its own, which needs this library's decoder and is much larger. See
 > [Two output formats](#two-output-formats).
@@ -334,36 +332,6 @@ GPIO 13 is high while encoding. Use it to trigger a power meter; the energy of a
 frame is the supply voltage times the current integrated over those pulses,
 divided by the 20 runs of each case.
 
-### Migrating from 2.x
-
-Compressed data does not change: with the defaults, version 3 writes the same
-bytes as 2.2.0 and reads every older frame. The names change, so that the library
-can be linked together with libjpeg:
-
-```bash
-sed -i -E -e 's/jpeg_codec\.h/libimage.h/g' \
-    -e 's/\bjpeg_encode_jfif/limg_jfif_encode/g' \
-    -e 's/\bjpeg_frame_(encode|decode)\b/limg_frame_minimal_\1/g' \
-    -e 's/\bjpeg_frame_v4_(encode|decode|info)\b/limg_frame_\1/g' \
-    -e 's/\bjpeg_/limg_/g' -e 's/\bJPEG_/LIMG_/g' your_files.c
-```
-
-If those files also use libjpeg, review the result: its names start with `jpeg_`
-too. The compiler then points out what has to be done by hand:
-
-| In 2.x | In 3.0 |
-|---|---|
-| `image.colorspace = JPEG_COLORSPACE_RGB` | `image.format = LIMG_FORMAT_RGB888`; grayscale is `LIMG_FORMAT_GRAY8` |
-| Color space in `jpeg_stream_open` | A pixel format |
-| `jpeg_decompress_into(c, &image)` | `limg_decompress_into(c, &image, capacity)` |
-| `jpeg_frame_v4_encode(c, out, ...)` | `limg_frame_encode(c, 0, out, ...)` |
-| `jpeg_frame_v4_decode(in, n, &c)` | `limg_frame_decode(in, n, NULL, &c)` |
-| `jpeg_frame_payload_encode(c, out, n)`, `..._decode(in, n, c)` | `limg_frame_payload_encode(c, 0, out, n)`, `..._decode(in, n, 0, c)` |
-| `JPEG_FRAME_HEADER_SIZE` | `LIMG_FRAME_MINIMAL_HEADER_SIZE` |
-
-Images and parameters must start zeroed, as in `limg_params_t params = {0};`,
-because both structures have new fields. The compiler does not catch this one.
-
 ### How it works
 
 ```text
@@ -468,8 +436,6 @@ basta trocar a transformada para medir o efeito em qualidade, tamanho e tempo.
 - Interface Python via `ctypes` e componente ESP-IDF.
 - Transformadas, tabelas e figuras de mérito [testadas contra os artigos originais](#conformidade).
 
-> A versão 3 renomeia a API. Veja [Migração da 2.x](#migração-da-2x).
->
 > A `libimage` grava arquivos `.jpg`, mas não os lê. Ela também tem um formato
 > próprio, mais simples, que precisa do decoder desta biblioteca e ocupa bem mais
 > espaço. Veja [Dois formatos de saída](#dois-formatos-de-saída).
@@ -665,16 +631,6 @@ a 2.1.0 não arredonda mais entre as duas passadas da inversa.
   transformada, e confere se o arquivo é igual ao do PC. O GPIO 13 fica em nível
   alto durante a codificação, para disparar um medidor de energia. Veja os
   [comandos](#esp-idf).
-
-### Migração da 2.x
-
-Os dados comprimidos não mudam: com o padrão, a versão 3 grava os mesmos bytes da
-2.2.0 e lê todos os frames antigos. Os nomes mudam, para que a biblioteca possa ser
-usada junto com a libjpeg. A [seção em inglês](#migrating-from-2x) traz um comando
-`sed` que renomeia quase tudo e a tabela do que muda à mão, que o compilador aponta.
-
-Um caso o compilador não aponta: imagens e parâmetros precisam começar zerados,
-como em `limg_params_t params = {0};`, porque as duas estruturas têm campos novos.
 
 ### Conformidade
 

@@ -1,7 +1,7 @@
 /**
  * @file libimage.h
  * @brief Canonical JPEG-like codec API
- * @version 2.2.0
+ * @version 3.0.0
  *
  * Arithmetic regime:
  *  - public samples, coefficients, quantization, RLE and approximate DCTs use int32
@@ -31,8 +31,8 @@
 extern "C" {
 #endif
 
-#define LIMG_VERSION_MAJOR 2
-#define LIMG_VERSION_MINOR 2
+#define LIMG_VERSION_MAJOR 3
+#define LIMG_VERSION_MINOR 0
 #define LIMG_VERSION_PATCH 0
 
 /* ======================== Error codes ======================== */

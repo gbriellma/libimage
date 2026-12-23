@@ -12,6 +12,7 @@ set(LIBIMAGE_SRCS
     "src/dct_identity.c"
     "src/dct_loeffler.c"
     "src/dct_matrix.c"
+    "src/entropy.c"
     "src/frame.c"
     "src/frame_v4.c"
     "src/jfif.c"

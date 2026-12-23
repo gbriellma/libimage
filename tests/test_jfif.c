@@ -238,9 +238,9 @@ static void test_quantization(void)
             limgi_quant_reciprocals(table, (limg_dct_method_t)m, reciprocals);
             for (int32_t v = -32768; v <= 32768; v += 64) {
                 for (int i = 0; i < 64; i++) block[i] = v + i;
-                limgi_quantize_reciprocal(block, reciprocals, got);
+                limgi_quantize_reciprocal(block, reciprocals, 64, got);
                 if (m <= LIMG_DCT_MATRIX) {
-                    limgi_quantize(block, table, expected);
+                    limgi_quantize(block, table, 64, expected);
                     same &= memcmp(expected, got, sizeof(got)) == 0;
                 }
                 for (int i = 0; i < 64; i++) {

@@ -588,7 +588,7 @@ static void test_transform_quantization_regressions(void)
     CHECK(table[2] == 2, "quantization preserves decimal factor 0.2");
     for (int i = 0; i < 64; ++i) table[i] = 3;
     block[1] = -2;
-    limgi_quantize(block, table, output);
+    limgi_quantize(block, table, 64, output);
     CHECK(output[0] == 1 && output[1] == -1, "signed quantization rounds symmetrically");
 
     for (int i = 0; i < 64; ++i) table[i] = 1;

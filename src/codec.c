@@ -63,7 +63,7 @@ limg_error_t limg_compress(const limg_image_t *image,
                            limg_compressed_t **compressed)
 {
     int32_t w, h, bx, by, num_luma, num_chroma;
-    int is_gray, skip_q, keep_c;
+    int is_gray, skip_q, keep_c, count;
     limg_subsampling_t subsamp;
     limg_colorspace_t colorspace;
     limgi_source_t source;
@@ -76,7 +76,8 @@ limg_error_t limg_compress(const limg_image_t *image,
     if (image->width <= 0 || image->height <= 0) return LIMG_ERROR_INVALID_DIMENSIONS;
     if (!limgi_valid_dct_method(params->dct_method)) return LIMG_ERROR_INVALID_METHOD;
     if (!limgi_valid_format(image->format)) return LIMG_ERROR_INVALID_COLORSPACE;
-    if (!limgi_valid_subsampling(params->subsampling)) return LIMG_ERROR_INVALID_SUBSAMPLING;
+    if (!limgi_valid_subsampling_option(params->subsampling)) return LIMG_ERROR_INVALID_SUBSAMPLING;
+    if (!limgi_valid_coefficients(params->coefficients)) return LIMG_ERROR_INVALID_QUALITY;
     error = limgi_read_quality(params, &quality);
     if (error != LIMG_SUCCESS) return error;
 
@@ -86,12 +87,13 @@ limg_error_t limg_compress(const limg_image_t *image,
     if (limg_row_bytes(w, image->format) == 0) return LIMG_ERROR_INVALID_DIMENSIONS;
     if (source.stride == 0) source.stride = limg_row_bytes(w, image->format);
     if (source.stride < limg_row_bytes(w, image->format)) return LIMG_ERROR_INVALID_DIMENSIONS;
-    is_gray = (image->format == LIMG_FORMAT_GRAY8);
+    is_gray = limgi_is_gray(image->format, params->subsampling);
+    count   = params->coefficients ? params->coefficients : 64;
     colorspace = is_gray ? LIMG_COLORSPACE_GRAYSCALE : LIMG_COLORSPACE_RGB;
     skip_q  = (params->flags & LIMG_FLAG_SKIP_QUANTIZATION) ||
               (params->dct_method == LIMG_DCT_IDENTITY);
     keep_c  = (params->flags & LIMG_FLAG_KEEP_COEFFS) != 0;
-    /* grayscale has no chroma; subsampling param is silently ignored → 444 */
+    /* grayscale has no chroma to subsample */
     subsamp = is_gray ? LIMG_SUBSAMP_444 : params->subsampling;
 
     if (!codec_compute_block_geometry(w, h, colorspace, subsamp,
@@ -123,7 +125,7 @@ limg_error_t limg_compress(const limg_image_t *image,
     comp->dct_method     = params->dct_method;
     comp->colorspace     = colorspace;
     comp->subsampling    = subsamp;
-    comp->flags          = params->flags & ~LIMG_FLAG_LEGACY_DECODE;
+    comp->flags          = params->flags & (LIMG_FLAG_SKIP_QUANTIZATION | LIMG_FLAG_KEEP_COEFFS);
     comp->num_blocks_y      = num_luma;
     comp->num_blocks_chroma = num_chroma;
     comp->dct_kernel_us = 0u;
@@ -159,6 +161,8 @@ limg_error_t limg_compress(const limg_image_t *image,
      * RDCT/Silveira transform kernels remain multiplier-free. */
     int32_t steps[2][64];
     limgi_kernel_steps(params->tables, quality, params->dct_method, steps);
+    if (skip_q)
+        for (int i = 0; i < 64; i++) steps[0][i] = steps[1][i] = 1;
 
     void (*dct_func)(const int32_t*, int32_t*) = limgi_forward_dct(params->dct_method);
 
@@ -173,8 +177,7 @@ limg_error_t limg_compress(const limg_image_t *image,
 
             codec_profile_dct_call(dct_func, block, dct_out, comp);
             if (keep_c) memcpy(&comp->y_coeffs[b * 64], dct_out, 64 * sizeof(int32_t));
-            if (skip_q) memcpy(&comp->y_quantized[b * 64], dct_out, 64 * sizeof(int32_t));
-            else        limgi_quantize(dct_out, steps[0], &comp->y_quantized[b * 64]);
+            limgi_quantize(dct_out, steps[0], count, &comp->y_quantized[b * 64]);
         }
     }
 
@@ -193,8 +196,7 @@ limg_error_t limg_compress(const limg_image_t *image,
         for (int p = 0; p < 2; p++) {
             codec_profile_dct_call(dct_func, samples[p], dct_out, comp);
             if (keep_c) memcpy(&coeffs[p][b * 64], dct_out, sizeof(dct_out));
-            if (skip_q) memcpy(&levels[p][b * 64], dct_out, sizeof(dct_out));
-            else        limgi_quantize(dct_out, steps[1], &levels[p][b * 64]);
+            limgi_quantize(dct_out, steps[1], count, &levels[p][b * 64]);
         }
     }
 

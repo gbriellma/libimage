@@ -112,8 +112,10 @@ void (*limgi_forward_dct(limg_dct_method_t method))(const int32_t *, int32_t *);
 /* Largest dequantized magnitude. 8-bit samples produce at most 2^15 (j=7 DC),
  * plus half a quantization step at k = 32: below 2^17. */
 #define DEQUANT_LIMIT (1 << 18)
+
+/* Quantizes the first `count` coefficients in zig-zag order; the rest are 0. */
 void limgi_quantize(const int32_t dct_block[64], const int32_t quant_table[64],
-              int32_t output[64]);
+              int count, int32_t output[64]);
 void limgi_dequantize(const int32_t quant_block[64], const int32_t quant_table[64],
                 int32_t output[64]);
 void limgi_legacy_quant_table(const int32_t base[64], float k, limg_dct_method_t method, int32_t output[64]);
@@ -138,7 +140,7 @@ void limgi_kernel_steps(const limg_quant_tables_t *tables, float k, limg_dct_met
 void limgi_quant_reciprocals(const int32_t quant_table[64], limg_dct_method_t method,
                        uint32_t reciprocals[64]);
 void limgi_quantize_reciprocal(const int32_t dct_block[64], const uint32_t reciprocals[64],
-                         int32_t output[64]);
+                         int count, int32_t output[64]);
 
 /* ========== Color Space Conversion (ITU-R BT.601) ========== */
 void limgi_rgb_to_ycbcr(uint8_t r, uint8_t g, uint8_t b,
@@ -179,6 +181,16 @@ static inline int limgi_valid_format(int f) {
 }
 static inline int limgi_valid_subsampling(int s) {
     return s >= LIMG_SUBSAMP_444 && s <= LIMG_SUBSAMP_420;
+}
+/* The encoder also takes 4:0:0; its output is ordinary grayscale. */
+static inline int limgi_valid_subsampling_option(int s) {
+    return limgi_valid_subsampling(s) || s == LIMG_SUBSAMP_400;
+}
+static inline int limgi_is_gray(limg_format_t format, limg_subsampling_t s) {
+    return format == LIMG_FORMAT_GRAY8 || s == LIMG_SUBSAMP_400;
+}
+static inline int limgi_valid_coefficients(int n) {
+    return n >= 0 && n <= 64;
 }
 static inline int limgi_valid_quality_factor(float q) {
     /* The upper bound keeps dequantized coefficients of valid streams below

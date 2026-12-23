@@ -38,8 +38,10 @@ const int32_t limgi_ZIGZAG_ORDER[64] = {
 };
 
 void limgi_quantize(const int32_t dct_block[64], const int32_t quant_table[64],
-              int32_t output[64]) {
-    for (int i = 0; i < 64; i++) {
+              int count, int32_t output[64]) {
+    if (count < 64) memset(output, 0, 64 * sizeof(output[0]));
+    for (int n = 0; n < count; n++) {
+        int i = count < 64 ? limgi_ZIGZAG_SCAN[n] : n;
         int32_t value = dct_block[i];
         uint32_t step = (uint32_t)quant_table[i];
         uint32_t magnitude = value < 0 ? 0u - (uint32_t)value : (uint32_t)value;
@@ -216,9 +218,11 @@ void limgi_quant_reciprocals(const int32_t quant_table[64], limg_dct_method_t me
 }
 
 void limgi_quantize_reciprocal(const int32_t dct_block[64], const uint32_t reciprocals[64],
-                         int32_t output[64])
+                         int count, int32_t output[64])
 {
-    for (int i = 0; i < 64; i++) {
+    if (count < 64) memset(output, 0, 64 * sizeof(output[0]));
+    for (int n = 0; n < count; n++) {
+        int i = count < 64 ? limgi_ZIGZAG_SCAN[n] : n;
         int32_t value = dct_block[i];
         uint32_t magnitude = value < 0 ? 0u - (uint32_t)value : (uint32_t)value;
         int32_t level = (int32_t)(((uint64_t)magnitude * reciprocals[i] +

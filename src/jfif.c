@@ -1,9 +1,8 @@
 /* jfif.c - Baseline JPEG encoder that writes standard .jpg streams
  *
  * Works one row of MCUs at a time and hands the bytes to a callback, so the
- * image never has to be in memory as a whole. Coding follows ITU-T T.81:
- * Annex F.1.2 (DC prediction and Huffman coding), Annex K.3 (tables) and
- * Annex B (markers), with the JFIF 1.02 APP0 segment.
+ * image never has to be in memory as a whole. Markers follow ITU-T T.81
+ * Annex B, with the JFIF 1.02 APP0 segment; entropy.c codes the blocks.
  *
  * The approximate transforms are orthogonal up to a diagonal that quantization
  * absorbs. The file therefore declares the plain step q, and any decoder
@@ -12,54 +11,9 @@
 
 #include "../include/libimage.h"
 #include "../include/internal.h"
+#include "../include/entropy.h"
 
 #define JFIF_MAX_DIMENSION 65535
-#define JFIF_BUFFER_SIZE   512
-
-/* T.81 Tables K.3 to K.6: codes per length, then symbols in code order. */
-static const uint8_t DC_BITS[2][16] = {
-    {0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0},
-    {0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0}
-};
-static const uint8_t DC_SYMBOLS[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
-
-static const uint8_t AC_BITS[2][16] = {
-    {0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d},
-    {0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77}
-};
-static const uint8_t AC_SYMBOLS[2][162] = {
-    {
-        0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07,
-        0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0,
-        0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28,
-        0x29, 0x2a, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
-        0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
-        0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
-        0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7,
-        0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5,
-        0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe1, 0xe2,
-        0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
-        0xf9, 0xfa
-    },
-    {
-        0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71,
-        0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09, 0x23, 0x33, 0x52, 0xf0,
-        0x15, 0x62, 0x72, 0xd1, 0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25, 0xf1, 0x17, 0x18, 0x19, 0x1a, 0x26,
-        0x27, 0x28, 0x29, 0x2a, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,
-        0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68,
-        0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
-        0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5,
-        0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3,
-        0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda,
-        0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
-        0xf9, 0xfa
-    }
-};
-
-typedef struct {
-    uint16_t code[256];
-    uint8_t  length[256];
-} huffman_t;
 
 struct limg_stream {
     int32_t width, height;
@@ -72,184 +26,106 @@ struct limg_stream {
     limg_error_t error;         /* first error; later calls return it */
 
     void (*dct)(const int32_t *, int32_t *);
+    int coefficients;
     uint32_t reciprocal[2][64];
-    int32_t dc_previous[3];
-    huffman_t dc_codes[2], ac_codes[2];
-
-    limg_write_fn write;
-    void *context;
-    uint32_t bits;              /* pending bits, right-aligned */
-    int bit_count;              /* always below 8 between symbols */
-    size_t used;
-    uint8_t buffer[JFIF_BUFFER_SIZE];
+    limgi_entropy_t entropy;
 
     uint8_t *strip;             /* one row of MCUs; allocated on first use */
 };
 
-/* ========== Output ========== */
+/* ========== Markers ========== */
 
-static void flush_buffer(limg_stream_t *s)
+static void put_u16(limgi_writer_t *w, uint32_t value)
 {
-    if (s->error == LIMG_SUCCESS && s->used > 0 &&
-            s->write(s->context, s->buffer, s->used) != 0)
-        s->error = LIMG_ERROR_WRITE_FAILED;
-    s->used = 0;
+    limgi_put_byte(w, (uint8_t)(value >> 8));
+    limgi_put_byte(w, (uint8_t)value);
 }
 
-static inline void put_byte(limg_stream_t *s, uint8_t value)
+static void put_bytes(limgi_writer_t *w, const uint8_t *data, size_t length)
 {
-    if (s->used == JFIF_BUFFER_SIZE) flush_buffer(s);
-    s->buffer[s->used++] = value;
+    for (size_t i = 0; i < length; i++) limgi_put_byte(w, data[i]);
 }
 
-static void put_u16(limg_stream_t *s, uint32_t value)
+static void write_quant_tables(limgi_writer_t *w, int tables, const int32_t quant[2][64])
 {
-    put_byte(s, (uint8_t)(value >> 8));
-    put_byte(s, (uint8_t)value);
-}
-
-static void put_bytes(limg_stream_t *s, const uint8_t *data, size_t length)
-{
-    for (size_t i = 0; i < length; i++) put_byte(s, data[i]);
-}
-
-/* At most 16 bits at a time, on top of the 7 that can be pending. */
-static inline void put_bits(limg_stream_t *s, uint32_t value, int length)
-{
-    s->bits = (s->bits << length) | value;
-    s->bit_count += length;
-    while (s->bit_count >= 8) {
-        uint8_t byte = (uint8_t)(s->bits >> (s->bit_count - 8));
-        put_byte(s, byte);
-        if (byte == 0xFF) put_byte(s, 0x00);   /* T.81 F.1.2.3 */
-        s->bit_count -= 8;
+    for (int t = 0; t < tables; t++) {
+        put_u16(w, 0xFFDB);
+        put_u16(w, 2 + 1 + 64);
+        limgi_put_byte(w, (uint8_t)t);      /* 8-bit precision */
+        for (int i = 0; i < 64; i++) limgi_put_byte(w, (uint8_t)quant[t][limgi_ZIGZAG_SCAN[i]]);
     }
 }
 
-/* ========== Tables and markers ========== */
-
-/* T.81 Annex C: consecutive codes, doubled at each new length. */
-static void build_huffman(huffman_t *table, const uint8_t bits[16], const uint8_t *symbols)
+static void write_huffman_tables(limgi_writer_t *w, int tables, const limgi_huffman_spec_t spec[2][2])
 {
-    uint32_t code = 0;
-    int k = 0;
-    for (int length = 1; length <= 16; length++, code <<= 1) {
-        for (int i = 0; i < bits[length - 1]; i++, k++, code++) {
-            table->code[symbols[k]] = (uint16_t)code;
-            table->length[symbols[k]] = (uint8_t)length;
+    for (int t = 0; t < tables; t++) {
+        for (int ac = 0; ac < 2; ac++) {
+            int count = limgi_huffman_count(&spec[ac][t]);
+            put_u16(w, 0xFFC4);
+            put_u16(w, (uint32_t)(2 + 1 + 16 + count));
+            limgi_put_byte(w, (uint8_t)(ac << 4 | t));
+            put_bytes(w, spec[ac][t].bits, 16);
+            put_bytes(w, spec[ac][t].symbols, (size_t)count);
         }
     }
 }
 
-static void write_huffman_table(limg_stream_t *s, int id, const uint8_t bits[16],
-                                const uint8_t *symbols)
-{
-    int count = 0;
-    for (int i = 0; i < 16; i++) count += bits[i];
-    put_u16(s, 0xFFC4);
-    put_u16(s, (uint32_t)(2 + 1 + 16 + count));
-    put_byte(s, (uint8_t)id);
-    put_bytes(s, bits, 16);
-    put_bytes(s, symbols, (size_t)count);
-}
-
-static void write_headers(limg_stream_t *s, const int32_t quant[2][64])
+static void write_headers(limg_stream_t *s, uint32_t flags, const int32_t quant[2][64],
+                          const limgi_huffman_spec_t spec[2][2])
 {
     static const uint8_t APP0[] = {
-        0xFF, 0xD8,                         /* SOI */
         0xFF, 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 2,
         0, 0, 1, 0, 1, 0, 0                 /* square pixels, no thumbnail */
     };
+    limgi_writer_t *w = &s->entropy.writer;
     int tables = s->components == 1 ? 1 : 2;
 
-    put_bytes(s, APP0, sizeof(APP0));
+    put_u16(w, 0xFFD8);
+    if (!(flags & LIMG_FLAG_JPG_OMIT_APP0)) put_bytes(w, APP0, sizeof(APP0));
+    if (!(flags & LIMG_FLAG_JPG_OMIT_QUANT_TABLES)) write_quant_tables(w, tables, quant);
 
-    for (int t = 0; t < tables; t++) {
-        put_u16(s, 0xFFDB);
-        put_u16(s, 2 + 1 + 64);
-        put_byte(s, (uint8_t)t);            /* 8-bit precision */
-        for (int i = 0; i < 64; i++) put_byte(s, (uint8_t)quant[t][limgi_ZIGZAG_SCAN[i]]);
-    }
-
-    put_u16(s, 0xFFC0);                     /* baseline sequential */
-    put_u16(s, (uint32_t)(8 + 3 * s->components));
-    put_byte(s, 8);
-    put_u16(s, (uint32_t)s->height);
-    put_u16(s, (uint32_t)s->width);
-    put_byte(s, (uint8_t)s->components);
+    put_u16(w, 0xFFC0);                     /* baseline sequential */
+    put_u16(w, (uint32_t)(8 + 3 * s->components));
+    limgi_put_byte(w, 8);
+    put_u16(w, (uint32_t)s->height);
+    put_u16(w, (uint32_t)s->width);
+    limgi_put_byte(w, (uint8_t)s->components);
     for (int c = 0; c < s->components; c++) {
-        put_byte(s, (uint8_t)(c + 1));
-        put_byte(s, c == 0 ? (uint8_t)(s->luma_x << 4 | s->luma_y) : 0x11);
-        put_byte(s, c != 0);
+        limgi_put_byte(w, (uint8_t)(c + 1));
+        limgi_put_byte(w, c == 0 ? (uint8_t)(s->luma_x << 4 | s->luma_y) : 0x11);
+        limgi_put_byte(w, c != 0);
     }
 
-    for (int t = 0; t < tables; t++) {
-        write_huffman_table(s, t, DC_BITS[t], DC_SYMBOLS);
-        write_huffman_table(s, 0x10 | t, AC_BITS[t], AC_SYMBOLS[t]);
-    }
+    if (!(flags & LIMG_FLAG_JPG_OMIT_HUFFMAN_TABLES)) write_huffman_tables(w, tables, spec);
 
-    put_u16(s, 0xFFDA);
-    put_u16(s, (uint32_t)(6 + 2 * s->components));
-    put_byte(s, (uint8_t)s->components);
+    put_u16(w, 0xFFDA);
+    put_u16(w, (uint32_t)(6 + 2 * s->components));
+    limgi_put_byte(w, (uint8_t)s->components);
     for (int c = 0; c < s->components; c++) {
-        put_byte(s, (uint8_t)(c + 1));
-        put_byte(s, c == 0 ? 0x00 : 0x11);
+        limgi_put_byte(w, (uint8_t)(c + 1));
+        limgi_put_byte(w, c == 0 ? 0x00 : 0x11);
     }
-    put_byte(s, 0);
-    put_byte(s, 63);
-    put_byte(s, 0);
+    limgi_put_byte(w, 0);
+    limgi_put_byte(w, 63);
+    limgi_put_byte(w, 0);
 }
 
-/* ========== Entropy coding ========== */
-
-static inline int bit_width(uint32_t value)
-{
-    int width = 0;
-    while (value) { width++; value >>= 1; }
-    return width;
-}
+/* ========== Blocks ========== */
 
 static inline int32_t clamp_level(int32_t value, int32_t low, int32_t high)
 {
     return value < low ? low : value > high ? high : value;
 }
 
-/* A Huffman symbol, then the value itself in its low `size` bits (F.1.2.1). */
-static inline void put_symbol(limg_stream_t *s, const huffman_t *table, int symbol,
-                              int32_t value, int size)
-{
-    put_bits(s, table->code[symbol], table->length[symbol]);
-    if (size > 0) {
-        uint32_t extra = (uint32_t)(value < 0 ? value - 1 : value);
-        put_bits(s, extra & ((1u << size) - 1u), size);
-    }
-}
-
 static void encode_block(limg_stream_t *s, const int32_t samples[64], int component)
 {
-    int t = component != 0;
-    int32_t coeffs[64], levels[64], dc, diff;
-    int run = 0;
+    int32_t coeffs[64], levels[64];
 
     s->dct(samples, coeffs);
-    limgi_quantize_reciprocal(coeffs, s->reciprocal[t], levels);
-
-    /* Baseline limits: AC fits 10 bits and a DC difference fits 11. */
-    dc = clamp_level(levels[0], -1024, 1023);
-    diff = dc - s->dc_previous[component];
-    s->dc_previous[component] = dc;
-    int size = bit_width((uint32_t)abs(diff));
-    put_symbol(s, &s->dc_codes[t], size, diff, size);
-
-    for (int i = 1; i < 64; i++) {
-        int32_t level = clamp_level(levels[limgi_ZIGZAG_SCAN[i]], -1023, 1023);
-        if (level == 0) { run++; continue; }
-        for (; run > 15; run -= 16) put_symbol(s, &s->ac_codes[t], 0xF0, 0, 0);
-        size = bit_width((uint32_t)abs(level));
-        put_symbol(s, &s->ac_codes[t], run << 4 | size, level, size);
-        run = 0;
-    }
-    if (run > 0) put_symbol(s, &s->ac_codes[t], 0x00, 0, 0);
+    limgi_quantize_reciprocal(coeffs, s->reciprocal[component != 0], s->coefficients, levels);
+    levels[0] = clamp_level(levels[0], LIMGI_DC_MIN, LIMGI_DC_MAX);
+    for (int i = 1; i < 64; i++) levels[i] = clamp_level(levels[i], -LIMGI_AC_MAX, LIMGI_AC_MAX);
+    limgi_encode_levels(&s->entropy, levels, component);
 }
 
 /* Encodes one row of MCUs. Missing rows and columns replicate the edge. */
@@ -259,7 +135,7 @@ static void encode_strip(limg_stream_t *s, const uint8_t *pixels, size_t stride,
     int32_t mcus = codec_ceil_div_pos(s->width, 8 * s->luma_x);
     int32_t block[64], cr[64];
 
-    for (int32_t m = 0; m < mcus && s->error == LIMG_SUCCESS; m++) {
+    for (int32_t m = 0; m < mcus && s->entropy.writer.error == LIMG_SUCCESS; m++) {
         CODEC_YIELD_EVERY(m, 64);
         for (int y = 0; y < s->luma_y; y++) {
             for (int x = 0; x < s->luma_x; x++) {
@@ -273,6 +149,7 @@ static void encode_strip(limg_stream_t *s, const uint8_t *pixels, size_t stride,
         encode_block(s, block, 1);
         encode_block(s, cr, 2);
     }
+    if (s->error == LIMG_SUCCESS) s->error = s->entropy.writer.error;
 }
 
 /* ========== Public API ========== */
@@ -289,30 +166,55 @@ size_t limg_jfif_max_size(int32_t width, int32_t height, limg_format_t format,
                           const limg_params_t *params)
 {
     uint64_t mcus, blocks, total;
-    int step_x = 1, step_y = 1;
+    int step_x, step_y, components;
 
     if (!params || limg_row_bytes(width, format) == 0 || height <= 0) return 0;
     if (width > JFIF_MAX_DIMENSION || height > JFIF_MAX_DIMENSION) return 0;
-    if (!limgi_valid_subsampling(params->subsampling)) return 0;
-    if (format != LIMG_FORMAT_GRAY8) {
-        step_x = limgi_chroma_step_x(params->subsampling);
-        step_y = limgi_chroma_step_y(params->subsampling);
-    }
+    if (!limgi_valid_subsampling_option(params->subsampling)) return 0;
+    components = limgi_is_gray(format, params->subsampling) ? 1 : 3;
+    step_x = components == 1 ? 1 : limgi_chroma_step_x(params->subsampling);
+    step_y = components == 1 ? 1 : limgi_chroma_step_y(params->subsampling);
     mcus = (uint64_t)codec_ceil_div_pos(width, 8 * step_x) *
            (uint64_t)codec_ceil_div_pos(height, 8 * step_y);
-    blocks = mcus * (uint64_t)(step_x * step_y + (format == LIMG_FORMAT_GRAY8 ? 0 : 2));
+    blocks = mcus * (uint64_t)(step_x * step_y + components - 1);
     total = MAX_HEADER_BYTES + blocks * MAX_BLOCK_BYTES;
     return total <= SIZE_MAX ? (size_t)total : 0;
 }
 
-limg_error_t limg_stream_open(int32_t width, int32_t height, limg_format_t format,
-                              const limg_params_t *params, limg_write_fn write, void *context,
-                              limg_stream_t **stream)
+/* Tables of a file, as its DQT and DHT segments declare them. */
+static limg_error_t prepare_tables(const limg_params_t *params, int32_t quant[2][64],
+                                   limgi_huffman_spec_t spec[2][2])
 {
+    float quality;
+    limg_error_t error = limgi_read_quality(params, &quality);
+    if (error != LIMG_SUCCESS) return error;
+
+    limgi_plain_steps(params->tables, quality, quant);
+    for (int t = 0; t < 2; t++) {
+        for (int i = 0; i < 64; i++) {
+            if (quant[t][i] > 255) quant[t][i] = 255;   /* baseline DQT is 8-bit */
+            if (params->flags & LIMG_FLAG_SKIP_QUANTIZATION) quant[t][i] = 1;
+        }
+    }
+    limgi_standard_huffman(spec);
+    return LIMG_SUCCESS;
+}
+
+/* Tables are too large for the stack of a small FreeRTOS task. */
+typedef struct {
     int32_t quant[2][64];
+    limgi_huffman_spec_t spec[2][2];
+} file_tables_t;
+
+/* frequency: NULL to write the file; otherwise the symbols are only counted,
+ * or, if counted is set, used to build the tables of the file. */
+static limg_error_t open_stream(int32_t width, int32_t height, limg_format_t format,
+                                const limg_params_t *params, limg_write_fn write, void *context,
+                                uint32_t (*frequency)[2][257], int counted, limg_stream_t **stream)
+{
+    file_tables_t *tables;
     limg_stream_t *s;
     limg_error_t error;
-    float quality;
 
     if (!stream) return LIMG_ERROR_NULL_POINTER;
     *stream = NULL;
@@ -322,38 +224,56 @@ limg_error_t limg_stream_open(int32_t width, int32_t height, limg_format_t forma
     if (!limgi_valid_format(format)) return LIMG_ERROR_INVALID_COLORSPACE;
     if (!limgi_valid_dct_method(params->dct_method) || params->dct_method == LIMG_DCT_IDENTITY)
         return LIMG_ERROR_INVALID_METHOD;
-    if (!limgi_valid_subsampling(params->subsampling)) return LIMG_ERROR_INVALID_SUBSAMPLING;
-    error = limgi_read_quality(params, &quality);
-    if (error != LIMG_SUCCESS) return error;
+    if (!limgi_valid_subsampling_option(params->subsampling)) return LIMG_ERROR_INVALID_SUBSAMPLING;
+    if (!limgi_valid_coefficients(params->coefficients)) return LIMG_ERROR_INVALID_QUALITY;
 
     s = (limg_stream_t *)codec_alloc_zero_small_bytes(sizeof(*s));
-    if (!s) return LIMG_ERROR_ALLOCATION_FAILED;
+    tables = (file_tables_t *)CODEC_MALLOC_SMALL(sizeof(*tables));
+    error = s && tables ? prepare_tables(params, tables->quant, tables->spec)
+                        : LIMG_ERROR_ALLOCATION_FAILED;
+    if (error != LIMG_SUCCESS) {
+        CODEC_FREE(tables);
+        CODEC_FREE(s);
+        return error;
+    }
 
     s->width = width;
     s->height = height;
     s->format = format;
     s->row_bytes = limg_row_bytes(width, format);
-    s->components = format == LIMG_FORMAT_GRAY8 ? 1 : 3;
+    s->components = limgi_is_gray(format, params->subsampling) ? 1 : 3;
     s->luma_x = s->components == 1 ? 1 : limgi_chroma_step_x(params->subsampling);
     s->luma_y = s->components == 1 ? 1 : limgi_chroma_step_y(params->subsampling);
     s->dct = limgi_forward_dct(params->dct_method);
-    s->write = write;
-    s->context = context;
+    s->coefficients = params->coefficients ? params->coefficients : 64;
+    s->entropy.writer.write = write;
+    s->entropy.writer.context = context;
+    s->entropy.writer.stuffing = 1;
+    if (!counted) s->entropy.frequency = frequency;
 
-    limgi_plain_steps(params->tables, quality, quant);
     for (int t = 0; t < 2; t++) {
-        for (int i = 0; i < 64; i++) {
-            if (quant[t][i] > 255) quant[t][i] = 255;   /* baseline DQT is 8-bit */
-            if (params->flags & LIMG_FLAG_SKIP_QUANTIZATION) quant[t][i] = 1;
+        limgi_quant_reciprocals(tables->quant[t], params->dct_method, s->reciprocal[t]);
+        for (int ac = 0; ac < 2; ac++) {
+            if (counted) limgi_optimal_huffman(&tables->spec[ac][t], frequency[ac][t]);
+            limgi_build_codes(&s->entropy.codes[ac][t], &tables->spec[ac][t]);
         }
-        limgi_quant_reciprocals(quant[t], params->dct_method, s->reciprocal[t]);
-        build_huffman(&s->dc_codes[t], DC_BITS[t], DC_SYMBOLS);
-        build_huffman(&s->ac_codes[t], AC_BITS[t], AC_SYMBOLS[t]);
     }
-
-    write_headers(s, (const int32_t (*)[64])quant);
+    if (!s->entropy.frequency)
+        write_headers(s, params->flags, (const int32_t (*)[64])tables->quant,
+                      (const limgi_huffman_spec_t (*)[2])tables->spec);
+    CODEC_FREE(tables);
     *stream = s;
     return LIMG_SUCCESS;
+}
+
+limg_error_t limg_stream_open(int32_t width, int32_t height, limg_format_t format,
+                              const limg_params_t *params, limg_write_fn write, void *context,
+                              limg_stream_t **stream)
+{
+    if (stream) *stream = NULL;
+    /* The tables come before the first block, and depend on the last. */
+    if (params && (params->flags & LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN)) return LIMG_ERROR_UNSUPPORTED;
+    return open_stream(width, height, format, params, write, context, NULL, 0, stream);
 }
 
 limg_error_t limg_stream_write_rows(limg_stream_t *s, const uint8_t *rows, size_t stride,
@@ -402,14 +322,46 @@ limg_error_t limg_stream_close(limg_stream_t *s)
     if (s->error == LIMG_SUCCESS && s->rows_received < s->height)
         s->error = LIMG_ERROR_INCOMPLETE_IMAGE;
     if (s->error == LIMG_SUCCESS) {
-        if (s->bit_count > 0) put_bits(s, 0x7F >> (s->bit_count - 1), 8 - s->bit_count);
-        put_u16(s, 0xFFD9);
-        flush_buffer(s);
+        limgi_finish_bits(&s->entropy.writer);
+        put_u16(&s->entropy.writer, 0xFFD9);
+        limgi_flush(&s->entropy.writer);
+        s->error = s->entropy.writer.error;
     }
     error = s->error;
     CODEC_FREE(s->strip);
     CODEC_FREE(s);
     return error;
+}
+
+/* Runs a whole image through a stream that open_stream() returned. */
+static limg_error_t encode_image(limg_stream_t *s, const limg_image_t *image)
+{
+    limg_stream_write_rows(s, image->data, image->stride, image->height);
+    return s->error;
+}
+
+/* Counts the symbols, then writes the file with the best tables for them. */
+static limg_error_t encode_optimized(const limg_image_t *image, const limg_params_t *params,
+                                     limg_write_fn write, void *context)
+{
+    limg_stream_t *s = NULL;
+    limg_error_t error;
+    uint32_t (*frequency)[2][257] =
+        (uint32_t (*)[2][257])codec_alloc_zero_small_bytes(sizeof(limgi_frequency_t));
+
+    if (!frequency) return LIMG_ERROR_ALLOCATION_FAILED;
+    for (int pass = 0; pass < 2; pass++) {
+        error = open_stream(image->width, image->height, image->format, params,
+                            write, context, frequency, pass, &s);
+        if (error == LIMG_SUCCESS) error = encode_image(s, image);
+        if (error != LIMG_SUCCESS || pass == 1) break;
+        CODEC_FREE(s->strip);
+        CODEC_FREE(s);
+        s = NULL;
+    }
+    CODEC_FREE(frequency);
+    if (!s) return error;
+    return limg_stream_close(s);
 }
 
 limg_error_t limg_jfif_encode(const limg_image_t *image, const limg_params_t *params,
@@ -418,12 +370,42 @@ limg_error_t limg_jfif_encode(const limg_image_t *image, const limg_params_t *pa
     limg_stream_t *s;
     limg_error_t error;
 
-    if (!image || !image->data) return LIMG_ERROR_NULL_POINTER;
+    if (!image || !image->data || !params) return LIMG_ERROR_NULL_POINTER;
+    if (params->flags & LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN) {
+        /* Nobody else could know the tables. */
+        if (params->flags & LIMG_FLAG_JPG_OMIT_HUFFMAN_TABLES) return LIMG_ERROR_UNSUPPORTED;
+        return encode_optimized(image, params, write, context);
+    }
     error = limg_stream_open(image->width, image->height, image->format, params,
                              write, context, &s);
     if (error != LIMG_SUCCESS) return error;
-    limg_stream_write_rows(s, image->data, image->stride, image->height);
+    encode_image(s, image);
     return limg_stream_close(s);        /* also reports a failed write_rows */
+}
+
+limg_error_t limg_jfif_write_tables(const limg_params_t *params, limg_write_fn write, void *context)
+{
+    struct { limgi_writer_t writer; file_tables_t tables; } *state;
+    limg_error_t error;
+
+    if (!params || !write) return LIMG_ERROR_NULL_POINTER;
+    if (params->flags & LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN) return LIMG_ERROR_UNSUPPORTED;
+    state = codec_alloc_zero_small_bytes(sizeof(*state));
+    if (!state) return LIMG_ERROR_ALLOCATION_FAILED;
+
+    error = prepare_tables(params, state->tables.quant, state->tables.spec);
+    if (error == LIMG_SUCCESS) {
+        state->writer.write = write;
+        state->writer.context = context;
+        put_u16(&state->writer, 0xFFD8);
+        write_quant_tables(&state->writer, 2, (const int32_t (*)[64])state->tables.quant);
+        write_huffman_tables(&state->writer, 2, (const limgi_huffman_spec_t (*)[2])state->tables.spec);
+        put_u16(&state->writer, 0xFFD9);
+        limgi_flush(&state->writer);
+        error = state->writer.error;
+    }
+    CODEC_FREE(state);
+    return error;
 }
 
 typedef struct {

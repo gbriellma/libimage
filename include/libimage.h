@@ -86,13 +86,30 @@ typedef enum {
 typedef enum {
     LIMG_SUBSAMP_444 = 0,   /* No subsampling (default) */
     LIMG_SUBSAMP_422 = 1,   /* Horizontal 2:1 */
-    LIMG_SUBSAMP_420 = 2    /* Both dimensions 2:1 */
+    LIMG_SUBSAMP_420 = 2,   /* Both dimensions 2:1 */
+    LIMG_SUBSAMP_400 = 3    /* No color: the result is grayscale, and chroma is never computed */
 } limg_subsampling_t;
 
 /* ======================== Flags ======================== */
 #define LIMG_FLAG_SKIP_QUANTIZATION  (1U << 0)
-#define LIMG_FLAG_LEGACY_DECODE      (1U << 2)
 #define LIMG_FLAG_KEEP_COEFFS        (1U << 1)
+#define LIMG_FLAG_LEGACY_DECODE      (1U << 2)
+
+/* Parts of a .jpg to leave out; limg_compress() ignores them.
+ *
+ * Without APP0 (18 bytes) the file is still read by any common decoder.
+ * Without the Huffman tables (432 bytes, or 216 in grayscale) only decoders
+ * that assume the standard ones read it, as they do for Motion JPEG. Without
+ * the quantization tables (138 or 69 bytes) the receiver must already have
+ * them: see limg_jfif_write_tables(). */
+#define LIMG_FLAG_JPG_OMIT_APP0           (1U << 4)
+#define LIMG_FLAG_JPG_OMIT_HUFFMAN_TABLES (1U << 5)
+#define LIMG_FLAG_JPG_OMIT_QUANT_TABLES   (1U << 6)
+
+/* Encodes twice to use the best Huffman tables for the image. The file is
+ * smaller and still standard, for twice the time and 4 KB more memory. Needs
+ * the whole image: a stream returns LIMG_ERROR_UNSUPPORTED. */
+#define LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN    (1U << 7)
 
 /* ======================== Image structure ======================== */
 /* Bytes that a row of pixels occupies, or 0 if the arguments are invalid. The
@@ -140,6 +157,8 @@ typedef struct {
     uint32_t flags;                 /* LIMG_FLAG_* bitmask */
     int quality;                    /* 1 to 100; overrides quality_factor */
     const limg_quant_tables_t *tables; /* NULL = standard; only read during the call */
+    int coefficients;               /* keep only the first 1 to 64 of each block, in
+                                     * zig-zag order; 0 = all */
 } limg_params_t;
 
 /* ======================== Compressed data ======================== */
@@ -232,6 +251,14 @@ LIMG_API limg_error_t limg_jfif_encode(const limg_image_t *image, const limg_par
  * out = NULL with capacity = 0 measures the file. */
 LIMG_API limg_error_t limg_jfif_encode_buffer(const limg_image_t *image, const limg_params_t *params,
                                      uint8_t *out, size_t capacity, size_t *length);
+
+/* Writes the tables alone, as an abbreviated stream of T.81 B.5: 574 bytes that
+ * are sent once for many files made with the same quality and tables and with
+ * both OMIT_..._TABLES flags. libjpeg reads such a stream before the files. For
+ * other decoders, a complete file is this stream without its last 2 bytes
+ * followed by the abbreviated file without its first 2. */
+LIMG_API limg_error_t limg_jfif_write_tables(const limg_params_t *params,
+                                    limg_write_fn write, void *context);
 
 /* A size that no .jpg of this image exceeds, whatever its pixels, or 0 if the
  * arguments are invalid. Real files are far smaller: to reserve only what is

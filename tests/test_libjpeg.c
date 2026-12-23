@@ -141,6 +141,102 @@ static double ideal_psnr(int method, const uint8_t *gray, int w, int h)
     return 10 * log10(255.0 * 255.0 * w * h / sum);
 }
 
+/* ========== Reduced files ========== */
+
+typedef struct { uint8_t *data; size_t length; } file_t;
+
+static file_t encode(const limg_image_t *image, limg_params_t params)
+{
+    file_t f = {0};
+    limg_jfif_encode_buffer(image, &params, NULL, 0, &f.length);
+    f.data = malloc(f.length + 1);
+    if (!f.data) abort();
+    if (limg_jfif_encode_buffer(image, &params, f.data, f.length, &f.length) != LIMG_SUCCESS) f.length = 0;
+    return f;
+}
+
+static int append(void *context, const uint8_t *data, size_t length)
+{
+    file_t *f = context;
+    f->data = realloc(f->data, f->length + length);
+    if (!f->data) abort();
+    memcpy(f->data + f->length, data, length);
+    f->length += length;
+    return 0;
+}
+
+/* Tables once, then the abbreviated file, on the same decompressor (T.81 B.5). */
+static long decode_abbreviated(file_t tables, file_t file, uint8_t *pixels, int w, int channels)
+{
+    struct jpeg_decompress_struct d;
+    struct jpeg_error_mgr err;
+    long warnings;
+    d.err = jpeg_std_error(&err);
+    jpeg_create_decompress(&d);
+    jpeg_mem_src(&d, tables.data, tables.length);
+    if (jpeg_read_header(&d, FALSE) != JPEG_HEADER_TABLES_ONLY) return -1;
+    jpeg_mem_src(&d, file.data, file.length);
+    jpeg_read_header(&d, TRUE);
+    jpeg_start_decompress(&d);
+    while (d.output_scanline < d.output_height) {
+        JSAMPROW row = pixels + (size_t)d.output_scanline * w * channels;
+        jpeg_read_scanlines(&d, &row, 1);
+    }
+    jpeg_finish_decompress(&d);
+    warnings = err.num_warnings;
+    jpeg_destroy_decompress(&d);
+    return warnings;
+}
+
+static void test_reduced_files(void)
+{
+    enum { W = 90, H = 70 };
+    const uint32_t both = LIMG_FLAG_JPG_OMIT_HUFFMAN_TABLES | LIMG_FLAG_JPG_OMIT_QUANT_TABLES;
+    static uint8_t expected[W * H * 3], actual[W * H * 3];
+    int app0 = 1, abbreviated = 1, joined = 1, optimized = 1, smaller = 1;
+    size_t whole = 0, reduced = 0, best = 0;
+
+    for (int noise = 0; noise < 2; noise++) for (int gray = 0; gray < 2; gray++)
+    for (int ss = 0; ss < 3; ss++) for (int q = 5; q <= 100; q += 19) {
+        int channels = gray ? 1 : 3;
+        limg_image_t image = {.width = W, .height = H, .format = gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888,
+                              .data = make_pixels(W, H, channels, noise)};
+        limg_params_t params = {.quality = q, .subsampling = (limg_subsampling_t)ss};
+        size_t n = (size_t)W * H * channels;
+        file_t full = encode(&image, params), tables = {0}, join = {0};
+        if (decode(full.data, full.length, W, H, channels, expected) != 0) abort();
+
+        params.flags = LIMG_FLAG_JPG_OMIT_APP0;
+        file_t f = encode(&image, params);
+        app0 &= f.length + 18 == full.length && decode(f.data, f.length, W, H, channels, actual) == 0 &&
+                memcmp(expected, actual, n) == 0;
+        free(f.data);
+
+        params.flags = both | LIMG_FLAG_JPG_OMIT_APP0;
+        f = encode(&image, params);
+        if (limg_jfif_write_tables(&params, append, &tables) != LIMG_SUCCESS) abort();
+        abbreviated &= tables.length == 574 && f.length + 18 + (gray ? 285 : 570) == full.length &&
+                       decode_abbreviated(tables, f, actual, W, channels) == 0 && memcmp(expected, actual, n) == 0;
+        append(&join, tables.data, tables.length - 2);
+        append(&join, f.data + 2, f.length - 2);
+        joined &= decode(join.data, join.length, W, H, channels, actual) == 0 && memcmp(expected, actual, n) == 0;
+        if (q == 24 && !noise && !gray && ss == 2) { whole = full.length; reduced = f.length; }
+        free(f.data); free(tables.data); free(join.data);
+
+        params.flags = LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN;
+        f = encode(&image, params);
+        optimized &= decode(f.data, f.length, W, H, channels, actual) == 0 && memcmp(expected, actual, n) == 0;
+        smaller &= f.length > 0 && f.length < full.length;
+        if (q == 24 && !noise && !gray && ss == 2) best = f.length;
+        free(f.data); free(full.data); free(image.data);
+    }
+    CHECK(app0, "without APP0 the pixels are the same, in 18 bytes less");
+    CHECK(abbreviated, "tables sent once: %zu bytes become %zu", whole, reduced);
+    CHECK(joined, "tables and an abbreviated file join into a complete one");
+    CHECK(optimized, "optimized Huffman tables give the same pixels");
+    CHECK(smaller, "optimized files are always smaller: %zu bytes become %zu", whole, best);
+}
+
 int main(void)
 {
     static const int SIZES[][2] = {{1, 1}, {7, 17}, {16, 16}, {65, 33}, {128, 96}};
@@ -187,6 +283,7 @@ int main(void)
         CHECK(reached > limit - 0.5, "%s: %.1f dB with all steps equal to 1, limit %.1f dB",
               METHODS[m], reached, limit);
     }
+    test_reduced_files();
     printf(g_failures ? "%d interoperability test(s) failed.\n" : "All interoperability tests passed.\n", g_failures);
     return g_failures != 0;
 }

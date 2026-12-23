@@ -36,7 +36,7 @@ limg_image_t* create_gradient_image(int width, int height) {
     
     img->width = width;
     img->height = height;
-    img->colorspace = LIMG_COLORSPACE_RGB;
+    img->format = LIMG_FORMAT_RGB888;
     img->data = (uint8_t*)calloc(width * height * 3, sizeof(uint8_t));
     
     if (!img->data) {
@@ -229,11 +229,11 @@ void example_error_handling(void) {
     else printf("✗\n");
     
     /* Test 2: Invalid dimensions */
-    limg_image_t invalid_img;
+    limg_image_t invalid_img = {0};
     uint8_t pixel[3] = {0};
     invalid_img.width = -1;
     invalid_img.height = 0;
-    invalid_img.colorspace = LIMG_COLORSPACE_RGB;
+    invalid_img.format = LIMG_FORMAT_RGB888;
     invalid_img.data = pixel;
     
     limg_params_t params = {0};

@@ -65,26 +65,33 @@ limg_error_t limg_compress(const limg_image_t *image,
     int32_t w, h, bx, by, num_luma, num_chroma;
     int is_gray, skip_q, keep_c;
     limg_subsampling_t subsamp;
+    limg_colorspace_t colorspace;
+    limgi_source_t source;
     size_t luma_elems, chroma_elems, luma_bytes, chroma_bytes;
 
     if (!image || !params || !compressed) return LIMG_ERROR_NULL_POINTER;
     if (!image->data) return LIMG_ERROR_NULL_POINTER;
     if (image->width <= 0 || image->height <= 0) return LIMG_ERROR_INVALID_DIMENSIONS;
     if (!limgi_valid_dct_method(params->dct_method)) return LIMG_ERROR_INVALID_METHOD;
-    if (!limgi_valid_colorspace(image->colorspace)) return LIMG_ERROR_INVALID_COLORSPACE;
+    if (!limgi_valid_format(image->format)) return LIMG_ERROR_INVALID_COLORSPACE;
     if (!limgi_valid_subsampling(params->subsampling)) return LIMG_ERROR_INVALID_SUBSAMPLING;
     if (!limgi_valid_quality_factor(params->quality_factor)) return LIMG_ERROR_INVALID_QUALITY;
 
     w = image->width;
     h = image->height;
-    is_gray = (image->colorspace == LIMG_COLORSPACE_GRAYSCALE);
+    source = (limgi_source_t){image->data, image->stride, w, h, image->format};
+    if (limg_row_bytes(w, image->format) == 0) return LIMG_ERROR_INVALID_DIMENSIONS;
+    if (source.stride == 0) source.stride = limg_row_bytes(w, image->format);
+    if (source.stride < limg_row_bytes(w, image->format)) return LIMG_ERROR_INVALID_DIMENSIONS;
+    is_gray = (image->format == LIMG_FORMAT_GRAY8);
+    colorspace = is_gray ? LIMG_COLORSPACE_GRAYSCALE : LIMG_COLORSPACE_RGB;
     skip_q  = (params->flags & LIMG_FLAG_SKIP_QUANTIZATION) ||
               (params->dct_method == LIMG_DCT_IDENTITY);
     keep_c  = (params->flags & LIMG_FLAG_KEEP_COEFFS) != 0;
     /* grayscale has no chroma; subsampling param is silently ignored → 444 */
     subsamp = is_gray ? LIMG_SUBSAMP_444 : params->subsampling;
 
-    if (!codec_compute_block_geometry(w, h, image->colorspace, subsamp,
+    if (!codec_compute_block_geometry(w, h, colorspace, subsamp,
                                       &bx, &by, &num_luma, &num_chroma)) {
         return LIMG_ERROR_INVALID_DIMENSIONS;
     }
@@ -109,7 +116,7 @@ limg_error_t limg_compress(const limg_image_t *image,
     comp->height         = h;
     comp->quality_factor = params->quality_factor;
     comp->dct_method     = params->dct_method;
-    comp->colorspace     = image->colorspace;
+    comp->colorspace     = colorspace;
     comp->subsampling    = subsamp;
     comp->flags          = params->flags & ~LIMG_FLAG_LEGACY_DECODE;
     comp->num_blocks_y      = num_luma;
@@ -168,10 +175,7 @@ limg_error_t limg_compress(const limg_image_t *image,
             int32_t block[64], dct_out[64];
             int32_t b = j * bx + i;
 
-            if (is_gray)
-                limgi_extract_luma_block_gray(image->data, w, h, i, j, block);
-            else
-                limgi_extract_luma_block_rgb(image->data, w, h, i, j, block);
+            limgi_extract_luma(&source, i, j, block);
 
             codec_profile_dct_call(dct_func, block, dct_out, comp);
             if (keep_c) memcpy(&comp->y_coeffs[b * 64], dct_out, 64 * sizeof(int32_t));
@@ -183,79 +187,20 @@ limg_error_t limg_compress(const limg_image_t *image,
     if (is_gray) return LIMG_SUCCESS;
 
     /* Process chroma blocks */
-    if (subsamp == LIMG_SUBSAMP_444) {
-        for (int32_t j = 0; j < by; j++) {
-            for (int32_t i = 0; i < bx; i++) {
-                CODEC_YIELD_EVERY(j * bx + i, 64);
-                int32_t cb_blk[64], cr_blk[64], cb_dct[64], cr_dct[64];
-                int32_t b = j * bx + i;
+    int step_x = limgi_chroma_step_x(subsamp), step_y = limgi_chroma_step_y(subsamp);
+    int32_t mcx = codec_ceil_div_pos(w, 8 * step_x);
+    for (int32_t b = 0; b < num_chroma; b++) {
+        CODEC_YIELD_EVERY(b, 64);
+        int32_t samples[2][64], dct_out[64];
+        int32_t *coeffs[2] = {comp->cb_coeffs, comp->cr_coeffs};
+        int32_t *levels[2] = {comp->cb_quantized, comp->cr_quantized};
 
-                limgi_extract_chroma_blocks_444(image->data, w, h, i, j, cb_blk, cr_blk);
-                codec_profile_dct_call(dct_func, cb_blk, cb_dct, comp);
-                codec_profile_dct_call(dct_func, cr_blk, cr_dct, comp);
-
-                if (keep_c) {
-                    memcpy(&comp->cb_coeffs[b * 64], cb_dct, 64 * sizeof(int32_t));
-                    memcpy(&comp->cr_coeffs[b * 64], cr_dct, 64 * sizeof(int32_t));
-                }
-                if (skip_q) {
-                    memcpy(&comp->cb_quantized[b * 64], cb_dct, 64 * sizeof(int32_t));
-                    memcpy(&comp->cr_quantized[b * 64], cr_dct, 64 * sizeof(int32_t));
-                } else {
-                    limgi_quantize(cb_dct, quant_chroma, &comp->cb_quantized[b * 64]);
-                    limgi_quantize(cr_dct, quant_chroma, &comp->cr_quantized[b * 64]);
-                }
-            }
-        }
-    } else if (subsamp == LIMG_SUBSAMP_420) {
-        int32_t mcx = codec_ceil_div_pos(w, 16), mcy = codec_ceil_div_pos(h, 16);
-        for (int32_t j = 0; j < mcy; j++) {
-            for (int32_t i = 0; i < mcx; i++) {
-                CODEC_YIELD_EVERY(j * mcx + i, 256);
-                int32_t cb_blk[64], cr_blk[64], cb_dct[64], cr_dct[64];
-                int32_t b = j * mcx + i;
-
-                limgi_extract_chroma_blocks_420(image->data, w, h, i, j, cb_blk, cr_blk);
-                codec_profile_dct_call(dct_func, cb_blk, cb_dct, comp);
-                codec_profile_dct_call(dct_func, cr_blk, cr_dct, comp);
-
-                if (keep_c) {
-                    memcpy(&comp->cb_coeffs[b * 64], cb_dct, 64 * sizeof(int32_t));
-                    memcpy(&comp->cr_coeffs[b * 64], cr_dct, 64 * sizeof(int32_t));
-                }
-                if (skip_q) {
-                    memcpy(&comp->cb_quantized[b * 64], cb_dct, 64 * sizeof(int32_t));
-                    memcpy(&comp->cr_quantized[b * 64], cr_dct, 64 * sizeof(int32_t));
-                } else {
-                    limgi_quantize(cb_dct, quant_chroma, &comp->cb_quantized[b * 64]);
-                    limgi_quantize(cr_dct, quant_chroma, &comp->cr_quantized[b * 64]);
-                }
-            }
-        }
-    } else { /* 4:2:2 */
-        int32_t mcx = codec_ceil_div_pos(w, 16);
-        for (int32_t j = 0; j < by; j++) {
-            for (int32_t i = 0; i < mcx; i++) {
-                CODEC_YIELD_EVERY(j * mcx + i, 256);
-                int32_t cb_blk[64], cr_blk[64], cb_dct[64], cr_dct[64];
-                int32_t b = j * mcx + i;
-
-                limgi_extract_chroma_blocks_422(image->data, w, h, i, j, cb_blk, cr_blk);
-                codec_profile_dct_call(dct_func, cb_blk, cb_dct, comp);
-                codec_profile_dct_call(dct_func, cr_blk, cr_dct, comp);
-
-                if (keep_c) {
-                    memcpy(&comp->cb_coeffs[b * 64], cb_dct, 64 * sizeof(int32_t));
-                    memcpy(&comp->cr_coeffs[b * 64], cr_dct, 64 * sizeof(int32_t));
-                }
-                if (skip_q) {
-                    memcpy(&comp->cb_quantized[b * 64], cb_dct, 64 * sizeof(int32_t));
-                    memcpy(&comp->cr_quantized[b * 64], cr_dct, 64 * sizeof(int32_t));
-                } else {
-                    limgi_quantize(cb_dct, quant_chroma, &comp->cb_quantized[b * 64]);
-                    limgi_quantize(cr_dct, quant_chroma, &comp->cr_quantized[b * 64]);
-                }
-            }
+        limgi_extract_chroma(&source, b % mcx, b / mcx, step_x, step_y, samples[0], samples[1]);
+        for (int p = 0; p < 2; p++) {
+            codec_profile_dct_call(dct_func, samples[p], dct_out, comp);
+            if (keep_c) memcpy(&coeffs[p][b * 64], dct_out, sizeof(dct_out));
+            if (skip_q) memcpy(&levels[p][b * 64], dct_out, sizeof(dct_out));
+            else        limgi_quantize(dct_out, quant_chroma, &levels[p][b * 64]);
         }
     }
 
@@ -278,6 +223,7 @@ static limg_error_t limg_decompress_impl(limg_compressed_t *compressed,
 {
     int32_t w, h, bx, by, expected_luma, expected_chroma;
     int is_gray, skip_q;
+    size_t stride;
     limg_subsampling_t subsamp;
     limg_compressed_t *profile;
     if (!compressed || !img) return LIMG_ERROR_NULL_POINTER;
@@ -313,7 +259,9 @@ static limg_error_t limg_decompress_impl(limg_compressed_t *compressed,
     profile->idct_kernel_calls = 0u;
     img->width  = w;
     img->height = h;
-    img->colorspace = is_gray ? LIMG_COLORSPACE_GRAYSCALE : LIMG_COLORSPACE_RGB;
+    img->format = is_gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888;
+    stride = img->stride ? img->stride : limg_row_bytes(w, img->format);
+    if (stride == 0 || stride < limg_row_bytes(w, img->format)) return LIMG_ERROR_INVALID_DIMENSIONS;
 
     /* Same table preparation as encode. This belongs to dequant/setup, not
      * to the arithmetic cost of the approximate inverse DCT kernel. */
@@ -360,7 +308,7 @@ static limg_error_t limg_decompress_impl(limg_compressed_t *compressed,
                 int32_t b = j * bx + i;
                 int32_t y_block[64];
                 decode_block(idct_func, &compressed->y_quantized[b * 64], quant_luma, y_block, profile);
-                limgi_write_block_to_gray(img->data, w, h, i, j, y_block);
+                limgi_write_block_to_gray(img->data, stride, w, h, i, j, y_block);
             }
         }
         return LIMG_SUCCESS;
@@ -375,7 +323,7 @@ static limg_error_t limg_decompress_impl(limg_compressed_t *compressed,
                 decode_block(idct_func, &compressed->y_quantized[b * 64], quant_luma, y_block, profile);
                 decode_block(idct_func, &compressed->cb_quantized[b * 64], quant_chroma, cb_block, profile);
                 decode_block(idct_func, &compressed->cr_quantized[b * 64], quant_chroma, cr_block, profile);
-                limgi_write_block_to_rgb(img->data, w, h, i, j, y_block, cb_block, cr_block);
+                limgi_write_block_to_rgb(img->data, stride, w, h, i, j, y_block, cb_block, cr_block);
             }
         }
     } else if (subsamp == LIMG_SUBSAMP_420) {
@@ -402,7 +350,7 @@ static limg_error_t limg_decompress_impl(limg_compressed_t *compressed,
                     int32_t lb = lj * bx + li;
                     int32_t y_block[64];
                     decode_block(idct_func, &compressed->y_quantized[lb * 64], quant_luma, y_block, profile);
-                    limgi_write_block_to_rgb(img->data, w, h, li, lj, y_block, quad[q].cbu, quad[q].cru);
+                    limgi_write_block_to_rgb(img->data, stride, w, h, li, lj, y_block, quad[q].cbu, quad[q].cru);
                 }
             }
         }
@@ -425,7 +373,7 @@ static limg_error_t limg_decompress_impl(limg_compressed_t *compressed,
                     int32_t lb = j * bx + li;
                     int32_t y_block[64];
                     decode_block(idct_func, &compressed->y_quantized[lb * 64], quant_luma, y_block, profile);
-                    limgi_write_block_to_rgb(img->data, w, h, li, j, y_block,
+                    limgi_write_block_to_rgb(img->data, stride, w, h, li, j, y_block,
                                        side == 0 ? cb_l : cb_r, side == 0 ? cr_l : cr_r);
                 }
             }
@@ -458,7 +406,7 @@ limg_error_t limg_decompress(limg_compressed_t *compressed,
     is_gray = (compressed->colorspace == LIMG_COLORSPACE_GRAYSCALE);
     (*image)->width = compressed->width;
     (*image)->height = compressed->height;
-    (*image)->colorspace = is_gray ? LIMG_COLORSPACE_GRAYSCALE : LIMG_COLORSPACE_RGB;
+    (*image)->format = is_gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888;
     (*image)->data = (uint8_t*)codec_alloc_zero_bytes(out_bytes);
     if (!(*image)->data) {
         CODEC_FREE(*image);

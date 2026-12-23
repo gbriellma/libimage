@@ -65,9 +65,10 @@ struct limg_stream {
     int32_t width, height;
     int32_t rows_received;
     int32_t strip_rows;         /* rows waiting in strip */
-    int channels, components;
+    int components;
+    limg_format_t format;
+    size_t row_bytes;
     int luma_x, luma_y;         /* luma blocks per MCU in each direction */
-    limg_subsampling_t subsampling;
     limg_error_t error;         /* first error; later calls return it */
 
     void (*dct)(const int32_t *, int32_t *);
@@ -252,8 +253,9 @@ static void encode_block(limg_stream_t *s, const int32_t samples[64], int compon
 }
 
 /* Encodes one row of MCUs. Missing rows and columns replicate the edge. */
-static void encode_strip(limg_stream_t *s, const uint8_t *pixels, int32_t rows)
+static void encode_strip(limg_stream_t *s, const uint8_t *pixels, size_t stride, int32_t rows)
 {
+    limgi_source_t source = {pixels, stride, s->width, rows, s->format};
     int32_t mcus = codec_ceil_div_pos(s->width, 8 * s->luma_x);
     int32_t block[64], cr[64];
 
@@ -261,21 +263,13 @@ static void encode_strip(limg_stream_t *s, const uint8_t *pixels, int32_t rows)
         CODEC_YIELD_EVERY(m, 64);
         for (int y = 0; y < s->luma_y; y++) {
             for (int x = 0; x < s->luma_x; x++) {
-                if (s->components == 1)
-                    limgi_extract_luma_block_gray(pixels, s->width, rows, m, 0, block);
-                else
-                    limgi_extract_luma_block_rgb(pixels, s->width, rows, m * s->luma_x + x, y, block);
+                limgi_extract_luma(&source, m * s->luma_x + x, y, block);
                 encode_block(s, block, 0);
             }
         }
         if (s->components == 1) continue;
 
-        if (s->subsampling == LIMG_SUBSAMP_420)
-            limgi_extract_chroma_blocks_420(pixels, s->width, rows, m, 0, block, cr);
-        else if (s->subsampling == LIMG_SUBSAMP_422)
-            limgi_extract_chroma_blocks_422(pixels, s->width, rows, m, 0, block, cr);
-        else
-            limgi_extract_chroma_blocks_444(pixels, s->width, rows, m, 0, block, cr);
+        limgi_extract_chroma(&source, m, 0, s->luma_x, s->luma_y, block, cr);
         encode_block(s, block, 1);
         encode_block(s, cr, 2);
     }
@@ -283,7 +277,7 @@ static void encode_strip(limg_stream_t *s, const uint8_t *pixels, int32_t rows)
 
 /* ========== Public API ========== */
 
-limg_error_t limg_stream_open(int32_t width, int32_t height, limg_colorspace_t colorspace,
+limg_error_t limg_stream_open(int32_t width, int32_t height, limg_format_t format,
                               const limg_params_t *params, limg_write_fn write, void *context,
                               limg_stream_t **stream)
 {
@@ -295,7 +289,7 @@ limg_error_t limg_stream_open(int32_t width, int32_t height, limg_colorspace_t c
     if (!params || !write) return LIMG_ERROR_NULL_POINTER;
     if (width <= 0 || height <= 0 || width > JFIF_MAX_DIMENSION || height > JFIF_MAX_DIMENSION)
         return LIMG_ERROR_INVALID_DIMENSIONS;
-    if (!limgi_valid_colorspace(colorspace)) return LIMG_ERROR_INVALID_COLORSPACE;
+    if (!limgi_valid_format(format)) return LIMG_ERROR_INVALID_COLORSPACE;
     if (!limgi_valid_dct_method(params->dct_method) || params->dct_method == LIMG_DCT_IDENTITY)
         return LIMG_ERROR_INVALID_METHOD;
     if (!limgi_valid_subsampling(params->subsampling)) return LIMG_ERROR_INVALID_SUBSAMPLING;
@@ -306,10 +300,11 @@ limg_error_t limg_stream_open(int32_t width, int32_t height, limg_colorspace_t c
 
     s->width = width;
     s->height = height;
-    s->channels = s->components = colorspace == LIMG_COLORSPACE_GRAYSCALE ? 1 : 3;
-    s->subsampling = s->components == 1 ? LIMG_SUBSAMP_444 : params->subsampling;
-    s->luma_x = s->subsampling == LIMG_SUBSAMP_444 ? 1 : 2;
-    s->luma_y = s->subsampling == LIMG_SUBSAMP_420 ? 2 : 1;
+    s->format = format;
+    s->row_bytes = limg_row_bytes(width, format);
+    s->components = format == LIMG_FORMAT_GRAY8 ? 1 : 3;
+    s->luma_x = s->components == 1 ? 1 : limgi_chroma_step_x(params->subsampling);
+    s->luma_y = s->components == 1 ? 1 : limgi_chroma_step_y(params->subsampling);
     s->dct = limgi_forward_dct(params->dct_method);
     s->write = write;
     s->context = context;
@@ -336,7 +331,7 @@ limg_error_t limg_stream_write_rows(limg_stream_t *s, const uint8_t *rows, size_
 {
     if (!s || !rows) return LIMG_ERROR_NULL_POINTER;
 
-    size_t row_bytes = (size_t)s->width * (size_t)s->channels;
+    size_t row_bytes = s->row_bytes;
     int32_t mcu_rows = 8 * s->luma_y;
 
     if (stride == 0) stride = row_bytes;
@@ -347,8 +342,8 @@ limg_error_t limg_stream_write_rows(limg_stream_t *s, const uint8_t *rows, size_
         int32_t missing = s->height - s->rows_received;
         int32_t taken = missing < mcu_rows ? missing : mcu_rows;
 
-        if (s->strip_rows == 0 && stride == row_bytes && count >= taken) {
-            encode_strip(s, rows, taken);       /* no copy needed */
+        if (s->strip_rows == 0 && count >= taken) {
+            encode_strip(s, rows, stride, taken);       /* no copy needed */
         } else {
             if (!s->strip) {
                 s->strip = (uint8_t *)CODEC_MALLOC_SMALL(row_bytes * (size_t)mcu_rows);
@@ -358,7 +353,7 @@ limg_error_t limg_stream_write_rows(limg_stream_t *s, const uint8_t *rows, size_
             memcpy(s->strip + row_bytes * (size_t)s->strip_rows, rows, row_bytes);
             s->strip_rows++;
             if (s->strip_rows == mcu_rows || missing == 1) {
-                encode_strip(s, s->strip, s->strip_rows);
+                encode_strip(s, s->strip, row_bytes, s->strip_rows);
                 s->strip_rows = 0;
             }
         }
@@ -394,10 +389,10 @@ limg_error_t limg_jfif_encode(const limg_image_t *image, const limg_params_t *pa
     limg_error_t error;
 
     if (!image || !image->data) return LIMG_ERROR_NULL_POINTER;
-    error = limg_stream_open(image->width, image->height, image->colorspace, params,
+    error = limg_stream_open(image->width, image->height, image->format, params,
                              write, context, &s);
     if (error != LIMG_SUCCESS) return error;
-    limg_stream_write_rows(s, image->data, 0, image->height);
+    limg_stream_write_rows(s, image->data, image->stride, image->height);
     return limg_stream_close(s);        /* also reports a failed write_rows */
 }
 

@@ -31,13 +31,13 @@ typedef struct {
 /* rows_per_call = 1 imitates a sensor that delivers line by line. */
 static result_t run(const case_t *c, int rows_per_call)
 {
-    limg_params_t params = {IMAGE_QUALITY, c->method, c->subsampling, 0};
+    limg_params_t params = {.quality_factor = IMAGE_QUALITY, .dct_method = c->method, .subsampling = c->subsampling};
     result_t r = {{0, 2166136261u}, 0, 0, LIMG_SUCCESS};
     size_t free_before = heap_caps_get_free_size(MALLOC_CAP_8BIT);
     limg_stream_t *stream = NULL;
     int64_t start = esp_timer_get_time();
 
-    r.error = limg_stream_open(IMAGE_WIDTH, IMAGE_HEIGHT, LIMG_COLORSPACE_RGB, &params,
+    r.error = limg_stream_open(IMAGE_WIDTH, IMAGE_HEIGHT, LIMG_FORMAT_RGB888, &params,
                                hash_output, &r.out, &stream);
     r.encode_us += esp_timer_get_time() - start;
     if (r.error != LIMG_SUCCESS) return r;

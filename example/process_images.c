@@ -69,7 +69,7 @@ limg_image_t* load_bmp(const char *filename) {
     
     image->width = info.width;
     image->height = info.height < 0 ? -info.height : info.height;
-    image->colorspace = LIMG_COLORSPACE_RGB;
+    image->format = LIMG_FORMAT_RGB888;
     if ((size_t)image->height > SIZE_MAX / ((size_t)image->width * 3u)) {
         free(image);
         fclose(file);

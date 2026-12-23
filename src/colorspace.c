@@ -1,4 +1,4 @@
-/* colorspace.c - Batch RGB/YCbCr conversion (ITU-R BT.601) */
+/* colorspace.c - RGB/YCbCr conversion (ITU-R BT.601) */
 
 #include "../include/internal.h"
 
@@ -14,31 +14,6 @@
  *   B = Y + 1.772 Cb                       → 454
  * ──────────────────────────────────────────────────────────────────────────*/
 
-/* Batch RGB to YCbCr - bit-shift, no division */
-void limgi_rgb_to_ycbcr_batch(const uint8_t *rgb, int32_t *y, int32_t *cb, int32_t *cr, int n) {
-    while (n--) {
-        int32_t r = *rgb++, g = *rgb++, b = *rgb++;
-        *y++  = (( 77 * r + 150 * g +  29 * b + 128) >> 8) - 128;
-        *cb++ = clamp_chroma((-43 * r -  85 * g + 128 * b + 128) >> 8);
-        *cr++ = clamp_chroma((128 * r - 107 * g -  21 * b + 128) >> 8);
-    }
-}
-
-/* Batch YCbCr to RGB - bit-shift, no division */
-void limgi_ycbcr_to_rgb_batch(const int32_t *y, const int32_t *cb, const int32_t *cr,
-                        uint8_t *rgb, int n) {
-    while (n--) {
-        int32_t yv = *y++ + 128, cbv = *cb++, crv = *cr++;
-        int32_t r  = yv + ((359 * crv + 128) >> 8);
-        int32_t g  = yv - (( 88 * cbv + 183 * crv + 128) >> 8);
-        int32_t bv = yv + ((454 * cbv + 128) >> 8);
-        *rgb++ = (r  < 0) ? 0 : ((r  > 255) ? 255 : r);
-        *rgb++ = (g  < 0) ? 0 : ((g  > 255) ? 255 : g);
-        *rgb++ = (bv < 0) ? 0 : ((bv > 255) ? 255 : bv);
-    }
-}
-
-/* Single-pixel variants (same bit-shift logic) */
 void limgi_rgb_to_ycbcr(uint8_t r, uint8_t g, uint8_t b,
                   int32_t *y, int32_t *cb, int32_t *cr) {
     *y  = (( 77*(int32_t)r + 150*(int32_t)g +  29*(int32_t)b + 128) >> 8) - 128;

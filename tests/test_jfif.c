@@ -99,8 +99,8 @@ static void test_streaming(void)
         size_t row = (size_t)w * channels, padded = row + 5, capacity = 65536, length = 0, needed = 0;
         uint8_t *pixels = make_pixels(w, h, channels);
         uint8_t *loose = malloc(padded * h), *a = malloc(capacity), *b = malloc(capacity);
-        limg_image_t image = {w, h, gray ? LIMG_COLORSPACE_GRAYSCALE : LIMG_COLORSPACE_RGB, pixels};
-        limg_params_t params = {0.3f, (limg_dct_method_t)m, (limg_subsampling_t)ss, 0};
+        limg_image_t image = {.width = w, .height = h, .format = gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888, .data = pixels};
+        limg_params_t params = {.quality_factor = 0.3f, .dct_method = (limg_dct_method_t)m, .subsampling = (limg_subsampling_t)ss};
         if (!loose || !a || !b) abort();
         for (int32_t y = 0; y < h; y++) memcpy(loose + padded * y, pixels + row * y, row);
 
@@ -116,7 +116,7 @@ static void test_streaming(void)
         for (int with_stride = 0; with_stride < 2; with_stride++) {
             sink_t sink = {b, 0, capacity, -1};
             limg_stream_t *s = NULL;
-            int ok = limg_stream_open(w, h, image.colorspace, &params, sink_write, &sink, &s) == LIMG_SUCCESS;
+            int ok = limg_stream_open(w, h, image.format, &params, sink_write, &sink, &s) == LIMG_SUCCESS;
             for (int32_t y = 0; ok && y < h;) {
                 int32_t count = 1 + (int32_t)(next_random() % 20);
                 if (count > h - y) count = h - y;
@@ -139,8 +139,8 @@ static void test_streaming(void)
 static void test_errors(void)
 {
     uint8_t *pixels = make_pixels(64, 64, 3), *out = malloc(65536);
-    limg_image_t image = {64, 64, LIMG_COLORSPACE_RGB, pixels};
-    limg_params_t params = {0.1f, LIMG_DCT_LOEFFLER, LIMG_SUBSAMP_420, 0}, bad;
+    limg_image_t image = {.width = 64, .height = 64, .format = LIMG_FORMAT_RGB888, .data = pixels};
+    limg_params_t params = {.quality_factor = 0.1f, .dct_method = LIMG_DCT_LOEFFLER, .subsampling = LIMG_SUBSAMP_420}, bad;
     sink_t sink = {out, 0, 65536, -1};
     limg_stream_t *s = NULL;
     size_t length;
@@ -149,7 +149,7 @@ static void test_errors(void)
     if (!out) abort();
     for (int32_t i = 0; i < 4; i++) {
         static const int32_t BAD[4][2] = {{0, 8}, {8, -1}, {65536, 8}, {8, 65536}};
-        all &= limg_stream_open(BAD[i][0], BAD[i][1], LIMG_COLORSPACE_RGB, &params, sink_write,
+        all &= limg_stream_open(BAD[i][0], BAD[i][1], LIMG_FORMAT_RGB888, &params, sink_write,
                                 &sink, &s) == LIMG_ERROR_INVALID_DIMENSIONS && s == NULL;
     }
     CHECK(all, "rejects dimensions that a .jpg cannot store");
@@ -163,7 +163,7 @@ static void test_errors(void)
           limg_jfif_encode_buffer(&image, &params, NULL, 1, &length) == LIMG_ERROR_NULL_POINTER,
           "rejects null outputs");
 
-    CHECK(limg_stream_open(64, 64, LIMG_COLORSPACE_RGB, &params, sink_write, &sink, &s) == LIMG_SUCCESS &&
+    CHECK(limg_stream_open(64, 64, LIMG_FORMAT_RGB888, &params, sink_write, &sink, &s) == LIMG_SUCCESS &&
           limg_stream_write_rows(s, pixels, 0, 65) == LIMG_ERROR_INVALID_DIMENSIONS &&
           limg_stream_write_rows(s, pixels, 191, 1) == LIMG_ERROR_INVALID_DIMENSIONS &&
           limg_stream_write_rows(s, pixels, 0, 63) == LIMG_SUCCESS &&

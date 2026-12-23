@@ -279,8 +279,8 @@ static void test_saturated_colors_serialize(void)
         for (int s = 0; s < 3; s++) {
             memset(pixels, 0, sizeof(pixels));
             for (int i = channel; i < (int)sizeof(pixels); i += 3) pixels[i] = 255;
-            limg_image_t image = {16, 16, LIMG_COLORSPACE_RGB, pixels};
-            limg_params_t params = {1.0f, LIMG_DCT_SILVEIRA_J7, MODES[s], LIMG_FLAG_SKIP_QUANTIZATION};
+            limg_image_t image = {.width = 16, .height = 16, .format = LIMG_FORMAT_RGB888, .data = pixels};
+            limg_params_t params = {.quality_factor = 1.0f, .dct_method = LIMG_DCT_SILVEIRA_J7, .subsampling = MODES[s], .flags = LIMG_FLAG_SKIP_QUANTIZATION};
             limg_compressed_t *comp = NULL;
             if (limg_compress(&image, &params, &comp) != LIMG_SUCCESS ||
                 limg_frame_payload_encode(comp, payload, sizeof(payload)) < 0) ok = 0;
@@ -309,9 +309,9 @@ static void test_edge_replication(void)
                     padded[(y * PW + x) * channels + c] = small[(sy * W + sx) * channels + c];
             }
         for (int s = LIMG_SUBSAMP_444; s <= LIMG_SUBSAMP_420; s++) {
-            limg_colorspace_t space = gray ? LIMG_COLORSPACE_GRAYSCALE : LIMG_COLORSPACE_RGB;
-            limg_image_t a = {W, H, space, small}, b = {PW, PH, space, padded};
-            limg_params_t params = {0.5f, LIMG_DCT_MATRIX, (limg_subsampling_t)s, 0};
+            limg_format_t space = gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888;
+            limg_image_t a = {.width = W, .height = H, .format = space, .data = small}, b = {.width = PW, .height = PH, .format = space, .data = padded};
+            limg_params_t params = {.quality_factor = 0.5f, .dct_method = LIMG_DCT_MATRIX, .subsampling = (limg_subsampling_t)s};
             limg_compressed_t *ca = NULL, *cb = NULL;
             if (limg_compress(&a, &params, &ca) || limg_compress(&b, &params, &cb)) ok = 0;
             else {

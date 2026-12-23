@@ -62,7 +62,20 @@ typedef enum {
     LIMG_DCT_IDENTITY    = 5   /* No transform (validation only) */
 } limg_dct_method_t;
 
-/* ======================== Color spaces ======================== */
+/* ======================== Pixel formats ========================
+ *
+ * What the encoder reads. The decoder writes RGB888 or GRAY8. YUV samples use
+ * the full 0 to 255 range, as JFIF does, and skip the color conversion. */
+typedef enum {
+    LIMG_FORMAT_RGB888    = 0,  /* R G B */
+    LIMG_FORMAT_GRAY8     = 1,
+    LIMG_FORMAT_RGB565    = 2,  /* 16 bits, low byte first: uint16_t on a little-endian CPU */
+    LIMG_FORMAT_RGB565_BE = 3,  /* 16 bits, high byte first: what esp32-camera delivers */
+    LIMG_FORMAT_YUYV      = 4,  /* 4:2:2 as Y0 Cb Y1 Cr */
+    LIMG_FORMAT_UYVY      = 5   /* 4:2:2 as Cb Y0 Cr Y1 */
+} limg_format_t;
+
+/* ======================== Color spaces of compressed data ======================== */
 typedef enum {
     LIMG_COLORSPACE_RGB       = 0,
     LIMG_COLORSPACE_GRAYSCALE = 1
@@ -81,11 +94,16 @@ typedef enum {
 #define LIMG_FLAG_KEEP_COEFFS        (1U << 1)
 
 /* ======================== Image structure ======================== */
+/* Bytes that a row of pixels occupies, or 0 if the arguments are invalid. The
+ * YUV formats store pixels in pairs, so an odd width takes one more. */
+LIMG_API size_t limg_row_bytes(int32_t width, limg_format_t format);
+
 typedef struct {
     int32_t width;
     int32_t height;
-    limg_colorspace_t colorspace;
-    uint8_t *data;  /* RGB: width*height*3, Grayscale: width*height */
+    limg_format_t format;
+    uint8_t *data;
+    size_t stride;  /* bytes from one row to the next; 0 = contiguous rows */
 } limg_image_t;
 
 /* ======================== Compression parameters ======================== */
@@ -188,7 +206,7 @@ LIMG_API limg_error_t limg_jfif_encode_buffer(const limg_image_t *image, const l
  * After an error, every call returns it. close always releases the stream. */
 typedef struct limg_stream limg_stream_t;
 
-LIMG_API limg_error_t limg_stream_open(int32_t width, int32_t height, limg_colorspace_t colorspace,
+LIMG_API limg_error_t limg_stream_open(int32_t width, int32_t height, limg_format_t format,
                               const limg_params_t *params, limg_write_fn write, void *context,
                               limg_stream_t **stream);
 LIMG_API limg_error_t limg_stream_write_rows(limg_stream_t *stream, const uint8_t *rows, size_t stride,

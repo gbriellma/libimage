@@ -137,14 +137,6 @@ void limgi_rgb_to_ycbcr(uint8_t r, uint8_t g, uint8_t b,
 void limgi_ycbcr_to_rgb(int32_t y, int32_t cb, int32_t cr,
                   uint8_t *r, uint8_t *g, uint8_t *b);
 
-void limgi_rgb_to_ycbcr_batch(const uint8_t *rgb, int32_t *y, int32_t *cb, int32_t *cr, int n);
-void limgi_ycbcr_to_rgb_batch(const int32_t *y, const int32_t *cb, const int32_t *cr,
-                        uint8_t *rgb, int n);
-
-void limgi_convert_rgb565_to_rgb888(const uint16_t *buffer_565,
-                              uint8_t *buffer_out_rgb,
-                              int width, int height);
-
 /* ========== Utility Functions ========== */
 
 static inline uint8_t clamp_uint8(int32_t value) {
@@ -173,6 +165,9 @@ static inline int limgi_method_to_class_j(int m) {
 static inline int limgi_valid_colorspace(int c) {
     return c == LIMG_COLORSPACE_RGB || c == LIMG_COLORSPACE_GRAYSCALE;
 }
+static inline int limgi_valid_format(int f) {
+    return f >= LIMG_FORMAT_RGB888 && f <= LIMG_FORMAT_UYVY;
+}
 static inline int limgi_valid_subsampling(int s) {
     return s >= LIMG_SUBSAMP_444 && s <= LIMG_SUBSAMP_420;
 }
@@ -181,6 +176,10 @@ static inline int limgi_valid_quality_factor(float q) {
      * DEQUANT_LIMIT. The experimental range is 0.1 to 0.8. */
     return isfinite(q) && q > 0.0f && q <= 32.0f;
 }
+
+/* Pixels averaged into one chroma sample, per direction. */
+static inline int limgi_chroma_step_x(limg_subsampling_t s) { return s == LIMG_SUBSAMP_444 ? 1 : 2; }
+static inline int limgi_chroma_step_y(limg_subsampling_t s) { return s == LIMG_SUBSAMP_420 ? 2 : 1; }
 
 static inline int32_t codec_ceil_div_pos(int32_t v, int32_t d) {
     return v / d + ((v % d) != 0);
@@ -255,41 +254,31 @@ int32_t limg_rle_decode(const uint8_t *input, int32_t input_len,
                         int32_t *quantized, int32_t num_blocks);
 float limg_count_zeros_pct(const int32_t *quantized, int32_t num_blocks);
 
-/* ========== Block extraction and reconstruction (legacy, for compatibility) ========== */
-int limgi_extract_blocks(const int32_t *channel, int32_t width, int32_t height,
-                   int32_t **blocks, int32_t *num_blocks);
-int limgi_reconstruct_channel(const int32_t *blocks, int32_t num_blocks,
-                        int32_t width, int32_t height, int32_t *channel);
+/* ========== Blocks from and to pixels ========== */
 
-/* ========== Block-based pixel extraction (v2 pipeline) ========== */
+/* A whole image or a strip of it. */
+typedef struct {
+    const uint8_t *data;
+    size_t stride;
+    int32_t width, height;
+    limg_format_t format;
+} limgi_source_t;
 
-void limgi_extract_luma_block_rgb(const uint8_t *rgb, int32_t width, int32_t height,
-                            int32_t bx, int32_t by, int32_t block[64]);
+void limgi_extract_luma(const limgi_source_t *src, int32_t bx, int32_t by, int32_t block[64]);
 
-void limgi_extract_luma_block_gray(const uint8_t *gray, int32_t width, int32_t height,
-                             int32_t bx, int32_t by, int32_t block[64]);
+/* Each sample averages step_x by step_y pixels, both 1 or 2. */
+void limgi_extract_chroma(const limgi_source_t *src, int32_t mcx, int32_t mcy,
+                          int step_x, int step_y, int32_t cb_block[64], int32_t cr_block[64]);
 
-void limgi_extract_chroma_blocks_444(const uint8_t *rgb, int32_t width, int32_t height,
+void limgi_write_block_to_rgb(uint8_t *rgb, size_t stride, int32_t width, int32_t height,
+                              int32_t bx, int32_t by,
+                              const int32_t y_block[64],
+                              const int32_t cb_block[64],
+                              const int32_t cr_block[64]);
+
+void limgi_write_block_to_gray(uint8_t *gray, size_t stride, int32_t width, int32_t height,
                                int32_t bx, int32_t by,
-                               int32_t cb_block[64], int32_t cr_block[64]);
-
-void limgi_extract_chroma_blocks_420(const uint8_t *rgb, int32_t width, int32_t height,
-                               int32_t mcx, int32_t mcy,
-                               int32_t cb_block[64], int32_t cr_block[64]);
-
-void limgi_extract_chroma_blocks_422(const uint8_t *rgb, int32_t width, int32_t height,
-                               int32_t mcx, int32_t mcy,
-                               int32_t cb_block[64], int32_t cr_block[64]);
-
-void limgi_write_block_to_rgb(uint8_t *rgb, int32_t width, int32_t height,
-                        int32_t bx, int32_t by,
-                        const int32_t y_block[64],
-                        const int32_t cb_block[64],
-                        const int32_t cr_block[64]);
-
-void limgi_write_block_to_gray(uint8_t *gray, int32_t width, int32_t height,
-                         int32_t bx, int32_t by,
-                         const int32_t y_block[64]);
+                               const int32_t y_block[64]);
 
 void limgi_upsample_chroma_420(const int32_t chroma_8x8[64],
                          int32_t out_tl[64], int32_t out_tr[64],

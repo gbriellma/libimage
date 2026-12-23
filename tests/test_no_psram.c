@@ -57,8 +57,8 @@ size_t heap_caps_get_largest_free_block(uint32_t caps) { (void)caps; return 0; }
 static int round_trip(void)
 {
     static uint8_t pixels[40 * 24 * 3];
-    limg_image_t image = {40, 24, LIMG_COLORSPACE_RGB, pixels};
-    limg_params_t params = {0.5f, LIMG_DCT_SILVEIRA_J7, LIMG_SUBSAMP_420, 0};
+    limg_image_t image = {.width = 40, .height = 24, .format = LIMG_FORMAT_RGB888, .data = pixels};
+    limg_params_t params = {.quality_factor = 0.5f, .dct_method = LIMG_DCT_SILVEIRA_J7, .subsampling = LIMG_SUBSAMP_420};
     limg_compressed_t *comp = NULL;
     limg_image_t *out = NULL;
     int ok;

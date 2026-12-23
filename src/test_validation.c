@@ -25,7 +25,7 @@ static int g_failures = 0;
     } while (0)
 
 static limg_image_t *alloc_image(int32_t width, int32_t height,
-                                 limg_colorspace_t colorspace)
+                                 limg_format_t format)
 {
     size_t nbytes;
     limg_image_t *img;
@@ -35,9 +35,9 @@ static limg_image_t *alloc_image(int32_t width, int32_t height,
 
     img->width = width;
     img->height = height;
-    img->colorspace = colorspace;
+    img->format = format;
 
-    nbytes = (size_t)width * height * (colorspace == LIMG_COLORSPACE_GRAYSCALE ? 1u : 3u);
+    nbytes = (size_t)width * height * (format == LIMG_FORMAT_GRAY8 ? 1u : 3u);
     img->data = (uint8_t *)calloc(nbytes, 1);
     if (!img->data) {
         free(img);
@@ -49,7 +49,7 @@ static limg_image_t *alloc_image(int32_t width, int32_t height,
 
 static limg_image_t *make_rgb_pattern(int32_t width, int32_t height)
 {
-    limg_image_t *img = alloc_image(width, height, LIMG_COLORSPACE_RGB);
+    limg_image_t *img = alloc_image(width, height, LIMG_FORMAT_RGB888);
     int32_t x, y;
 
     if (!img) return NULL;
@@ -68,7 +68,7 @@ static limg_image_t *make_rgb_pattern(int32_t width, int32_t height)
 
 static limg_image_t *make_gray_pattern(int32_t width, int32_t height)
 {
-    limg_image_t *img = alloc_image(width, height, LIMG_COLORSPACE_GRAYSCALE);
+    limg_image_t *img = alloc_image(width, height, LIMG_FORMAT_GRAY8);
     int32_t x, y;
 
     if (!img) return NULL;
@@ -90,7 +90,7 @@ static double calc_psnr(const limg_image_t *orig, const limg_image_t *recon)
     if (!orig || !recon) return 0.0;
     if (orig->width != recon->width || orig->height != recon->height) return 0.0;
 
-    channels = (orig->colorspace == LIMG_COLORSPACE_GRAYSCALE) ? 1 : 3;
+    channels = (orig->format == LIMG_FORMAT_GRAY8) ? 1 : 3;
     total = orig->width * orig->height * channels;
 
     for (i = 0; i < total; i++) {
@@ -221,7 +221,7 @@ static void test_identity_gray_exact(void)
         err = limg_decompress(comp, &recon);
         CHECK(err == LIMG_SUCCESS && recon != NULL, "decompress grayscale identity");
         if (err == LIMG_SUCCESS && recon) {
-            CHECK(recon->colorspace == LIMG_COLORSPACE_GRAYSCALE,
+            CHECK(recon->format == LIMG_FORMAT_GRAY8,
                   "grayscale decode preserves colorspace");
             CHECK(memcmp(img->data, recon->data, (size_t)img->width * img->height) == 0,
                   "grayscale identity + skip quantization is exact");
@@ -362,7 +362,7 @@ static void test_frame_roundtrip(void)
           "frame header payload length matches encoded size");
 
     decoded = limg_frame_alloc_compressed(img->width, img->height,
-                                          params.subsampling, img->colorspace);
+                                          params.subsampling, comp->colorspace);
     CHECK(decoded != NULL, "frame alloc compressed context");
     if (!decoded) goto cleanup;
 
@@ -378,7 +378,7 @@ static void test_frame_roundtrip(void)
     CHECK(payload_len == frame_len - LIMG_FRAME_HEADER_SIZE,
           "payload-only encode length matches framed payload");
     decoded_payload = limg_frame_alloc_compressed(img->width, img->height,
-                                                  params.subsampling, img->colorspace);
+                                                  params.subsampling, comp->colorspace);
     CHECK(decoded_payload != NULL, "payload alloc compressed context");
     if (!decoded_payload) goto cleanup;
     decoded_payload->quality_factor = params.quality_factor;
@@ -463,7 +463,7 @@ static void test_frame_rejects_invalid_inputs(void)
 
     frame_buf[0] ^= 0x01;
     wrong_ctx = limg_frame_alloc_compressed(img->width, img->height,
-                                            params.subsampling, img->colorspace);
+                                            params.subsampling, comp->colorspace);
     CHECK(wrong_ctx != NULL, "allocate valid frame context");
     if (wrong_ctx) {
         CHECK(limg_frame_decode(frame_buf, frame_len, wrong_ctx) < 0,
@@ -474,7 +474,7 @@ static void test_frame_rejects_invalid_inputs(void)
     frame_buf[0] ^= 0x01;
 
     wrong_ctx = limg_frame_alloc_compressed(img->width, img->height,
-                                            params.subsampling, img->colorspace);
+                                            params.subsampling, comp->colorspace);
     CHECK(wrong_ctx != NULL, "allocate valid frame context for truncation");
     if (wrong_ctx) {
         CHECK(limg_frame_decode(frame_buf, frame_len - 1, wrong_ctx) < 0,

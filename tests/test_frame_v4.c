@@ -41,8 +41,8 @@ static void seal_header(uint8_t *frame)
 static limg_compressed_t *compress(int32_t w, int32_t h, int gray, int method, int ss, uint32_t flags)
 {
     uint8_t *pixels = malloc((size_t)w * h * 3);
-    limg_image_t image = {w, h, gray ? LIMG_COLORSPACE_GRAYSCALE : LIMG_COLORSPACE_RGB, pixels};
-    limg_params_t params = {0.37f, (limg_dct_method_t)method, (limg_subsampling_t)ss, flags};
+    limg_image_t image = {.width = w, .height = h, .format = gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888, .data = pixels};
+    limg_params_t params = {.quality_factor = 0.37f, .dct_method = (limg_dct_method_t)method, .subsampling = (limg_subsampling_t)ss, .flags = flags};
     limg_compressed_t *comp = NULL;
     if (!pixels) abort();
     for (int32_t i = 0; i < w * h * 3; i++) pixels[i] = (uint8_t)(i * 7 / 3 + (i >> 5) * 11);
@@ -55,9 +55,9 @@ static int same_image(limg_compressed_t *a, limg_compressed_t *b)
 {
     limg_image_t *x = NULL, *y = NULL;
     int same = limg_decompress(a, &x) == LIMG_SUCCESS && limg_decompress(b, &y) == LIMG_SUCCESS &&
-               x->width == y->width && x->height == y->height && x->colorspace == y->colorspace &&
+               x->width == y->width && x->height == y->height && x->format == y->format &&
                memcmp(x->data, y->data, (size_t)x->width * x->height *
-                      (x->colorspace == LIMG_COLORSPACE_RGB ? 3 : 1)) == 0;
+                      (x->format == LIMG_FORMAT_RGB888 ? 3 : 1)) == 0;
     limg_free_image(x);
     limg_free_image(y);
     return same;

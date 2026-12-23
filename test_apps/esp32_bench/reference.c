@@ -9,8 +9,8 @@
 static output_t encode(limg_dct_method_t method, limg_subsampling_t subsampling)
 {
     static uint8_t pixels[IMAGE_WIDTH * IMAGE_HEIGHT * 3];
-    limg_image_t image = {IMAGE_WIDTH, IMAGE_HEIGHT, LIMG_COLORSPACE_RGB, pixels};
-    limg_params_t params = {IMAGE_QUALITY, method, subsampling, 0};
+    limg_image_t image = {.width = IMAGE_WIDTH, .height = IMAGE_HEIGHT, .format = LIMG_FORMAT_RGB888, .data = pixels};
+    limg_params_t params = {.quality_factor = IMAGE_QUALITY, .dct_method = method, .subsampling = subsampling};
     output_t out = {0, 2166136261u};
     make_rows(pixels, 0, IMAGE_HEIGHT);
     if (limg_jfif_encode(&image, &params, hash_output, &out) != LIMG_SUCCESS) out.length = 0;

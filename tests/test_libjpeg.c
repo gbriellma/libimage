@@ -155,8 +155,8 @@ int main(void)
             int w = SIZES[z][0], h = SIZES[z][1], channels = gray ? 1 : 3;
             size_t n = (size_t)w * h * channels, length = 0;
             uint8_t *pixels = make_pixels(w, h, channels, noise), *decoded = malloc(n), *file;
-            limg_image_t image = {w, h, gray ? LIMG_COLORSPACE_GRAYSCALE : LIMG_COLORSPACE_RGB, pixels};
-            limg_params_t params = {FACTORS[k], (limg_dct_method_t)m, (limg_subsampling_t)ss, 0};
+            limg_image_t image = {.width = w, .height = h, .format = gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888, .data = pixels};
+            limg_params_t params = {.quality_factor = FACTORS[k], .dct_method = (limg_dct_method_t)m, .subsampling = (limg_subsampling_t)ss};
             limg_compressed_t *comp = NULL;
 
             limg_jfif_encode_buffer(&image, &params, NULL, 0, &length);

@@ -258,6 +258,52 @@ static void test_saturated_colors_serialize(void)
     CHECK(ok, "saturated red and blue serialize with j=7 and no quantization");
 }
 
+/* ------------------------------ Block padding --------------------------- */
+
+/* [T81] A.2.4: complete partial blocks by replicating the last column and line. */
+static void test_edge_replication(void)
+{
+    enum { W = 19, H = 13, PW = 32, PH = 16 };
+    static uint8_t small[W * H * 3], padded[PW * PH * 3];
+    int ok = 1;
+
+    for (int i = 0; i < W * H * 3; i++) small[i] = (uint8_t)random_in(0, 255);
+
+    for (int gray = 0; gray < 2; gray++) {
+        int channels = gray ? 1 : 3;
+        for (int y = 0; y < PH; y++)
+            for (int x = 0; x < PW; x++) {
+                int sx = x < W ? x : W - 1, sy = y < H ? y : H - 1;
+                for (int c = 0; c < channels; c++)
+                    padded[(y * PW + x) * channels + c] = small[(sy * W + sx) * channels + c];
+            }
+        for (int s = JPEG_SUBSAMP_444; s <= JPEG_SUBSAMP_420; s++) {
+            jpeg_colorspace_t space = gray ? JPEG_COLORSPACE_GRAYSCALE : JPEG_COLORSPACE_RGB;
+            jpeg_image_t a = {W, H, space, small}, b = {PW, PH, space, padded};
+            jpeg_params_t params = {0.5f, JPEG_DCT_MATRIX, (jpeg_subsampling_t)s, 0};
+            jpeg_compressed_t *ca = NULL, *cb = NULL;
+            if (jpeg_compress(&a, &params, &ca) || jpeg_compress(&b, &params, &cb)) ok = 0;
+            else {
+                int bw = (W + 7) / 8, pbw = PW / 8;
+                for (int by = 0; by < (H + 7) / 8; by++)
+                    for (int bx = 0; bx < bw; bx++)
+                        if (memcmp(ca->y_quantized + (by * bw + bx) * 64,
+                                   cb->y_quantized + (by * pbw + bx) * 64,
+                                   64 * sizeof(int32_t))) ok = 0;
+                if (!gray && s != JPEG_SUBSAMP_444 &&
+                    (ca->num_blocks_chroma != cb->num_blocks_chroma ||
+                     memcmp(ca->cb_quantized, cb->cb_quantized,
+                            (size_t)ca->num_blocks_chroma * 64 * sizeof(int32_t)) ||
+                     memcmp(ca->cr_quantized, cb->cr_quantized,
+                            (size_t)ca->num_blocks_chroma * 64 * sizeof(int32_t)))) ok = 0;
+            }
+            jpeg_free_compressed(ca);
+            jpeg_free_compressed(cb);
+        }
+    }
+    CHECK(ok, "partial blocks replicate the last column and line");
+}
+
 int main(void)
 {
     printf("libimage literature conformance %s\n", jpeg_version());
@@ -269,6 +315,7 @@ int main(void)
     test_jpeg_tables();
     test_color_conversion();
     test_saturated_colors_serialize();
+    test_edge_replication();
 
     if (g_failures) printf("%d conformance check(s) failed.\n", g_failures);
     else printf("All conformance checks passed.\n");

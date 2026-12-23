@@ -7,7 +7,8 @@ API notes:
   - frame transport uses a 6-byte header [0xA7][version][len_be32]
   - decode context for frames is supplied by the caller
   - Grayscale: cb/cr pointers may be NULL
-  - encode_jpeg returns a standard .jpg; encode_frame/decode_frame use frame v4
+  - encode_jpeg returns a standard .jpg; encode_frame and decode_frame use the
+    self-describing frame. Their options remove parts; the defaults keep all
 
 Usage:
     from libimage_wrapper import LibImage
@@ -42,6 +43,7 @@ LIMG_ERROR_INVALID_QUALITY = -9
 LIMG_ERROR_WRITE_FAILED = -10
 LIMG_ERROR_INCOMPLETE_IMAGE = -11
 LIMG_ERROR_CHECKSUM = -12
+LIMG_ERROR_UNSUPPORTED = -13
 
 LIMG_DCT_LOEFFLER = 0
 LIMG_DCT_MATRIX = 1
@@ -50,18 +52,29 @@ LIMG_DCT_SILVEIRA_J3 = 3
 LIMG_DCT_SILVEIRA_J7 = 4
 LIMG_DCT_IDENTITY = 5
 
+LIMG_FORMAT_RGB888 = 0
+LIMG_FORMAT_GRAY8 = 1
+
 LIMG_COLORSPACE_RGB = 0
 LIMG_COLORSPACE_GRAYSCALE = 1
 
 LIMG_SUBSAMP_444 = 0
 LIMG_SUBSAMP_422 = 1
 LIMG_SUBSAMP_420 = 2
+LIMG_SUBSAMP_400 = 3
 
-LIMG_FRAME_HEADER_SIZE = 6
-LIMG_FRAME_V4_OVERHEAD = 30
+LIMG_FRAME_MINIMAL_HEADER_SIZE = 6
 LIMG_FLAG_SKIP_QUANTIZATION = (1 << 0)
 LIMG_FLAG_KEEP_COEFFS = (1 << 1)
 LIMG_FLAG_LEGACY_DECODE = (1 << 2)
+LIMG_FLAG_JPG_OMIT_APP0 = (1 << 4)
+LIMG_FLAG_JPG_OMIT_HUFFMAN_TABLES = (1 << 5)
+LIMG_FLAG_JPG_OMIT_QUANT_TABLES = (1 << 6)
+LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN = (1 << 7)
+
+LIMG_FRAME_OMIT_TABLES = (1 << 4)
+LIMG_FRAME_NO_PAYLOAD_CRC = (1 << 5)
+LIMG_FRAME_HUFFMAN = (1 << 6)
 
 DCT_METHOD_MAP = {
     "loeffler":    LIMG_DCT_LOEFFLER,
@@ -79,8 +92,16 @@ class _Image(ctypes.Structure):
     _fields_ = [
         ("width",      ctypes.c_int32),
         ("height",     ctypes.c_int32),
-        ("colorspace", ctypes.c_int32),
+        ("format",     ctypes.c_int32),
         ("data",       ctypes.POINTER(ctypes.c_uint8)),
+        ("stride",     ctypes.c_size_t),
+    ]
+
+
+class _QuantTables(ctypes.Structure):
+    _fields_ = [
+        ("luma",   ctypes.c_uint8 * 64),
+        ("chroma", ctypes.c_uint8 * 64),
     ]
 
 
@@ -90,6 +111,9 @@ class _Params(ctypes.Structure):
         ("dct_method",     ctypes.c_int32),
         ("subsampling",    ctypes.c_int32),
         ("flags",          ctypes.c_uint32),
+        ("quality",        ctypes.c_int32),
+        ("tables",         ctypes.POINTER(_QuantTables)),
+        ("coefficients",   ctypes.c_int32),
     ]
 
 
@@ -115,7 +139,25 @@ class _Compressed(ctypes.Structure):
         ("idct_kernel_us",      ctypes.c_uint32),
         ("dct_kernel_calls",    ctypes.c_uint32),
         ("idct_kernel_calls",   ctypes.c_uint32),
+        ("has_tables",          ctypes.c_int32),
+        ("tables",              _QuantTables),
     ]
+
+
+_WriteFn = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
+
+
+def _quant_tables(tables):
+    """Convert a (luma, chroma) pair of 64 steps each, in row order."""
+    if tables is None or isinstance(tables, _QuantTables):
+        return tables
+    result = _QuantTables()
+    for name, table in zip(("luma", "chroma"), tables, strict=True):
+        table = np.asarray(table).reshape(-1)
+        if table.size != 64 or table.min() < 1 or table.max() > 255:
+            raise ValueError("A quantization table has 64 steps from 1 to 255")
+        getattr(result, name)[:] = [int(step) for step in table]
+    return result
 
 
 # ======================== LibImage Class ========================
@@ -193,15 +235,15 @@ class LibImage:
         L.limg_version.restype = ctypes.c_char_p
         L.limg_version.argtypes = []
 
-        L.limg_frame_encode.restype = ctypes.c_int32
-        L.limg_frame_encode.argtypes = [
+        L.limg_frame_minimal_encode.restype = ctypes.c_int32
+        L.limg_frame_minimal_encode.argtypes = [
             ctypes.POINTER(_Compressed),
             ctypes.POINTER(ctypes.c_uint8),
             ctypes.c_int32,
         ]
 
-        L.limg_frame_decode.restype = ctypes.c_int32
-        L.limg_frame_decode.argtypes = [
+        L.limg_frame_minimal_decode.restype = ctypes.c_int32
+        L.limg_frame_minimal_decode.argtypes = [
             ctypes.POINTER(ctypes.c_uint8),
             ctypes.c_int32,
             ctypes.POINTER(_Compressed),
@@ -220,16 +262,22 @@ class LibImage:
             ctypes.POINTER(ctypes.c_size_t),
         ]
 
-        L.limg_frame_v4_encode.restype = ctypes.c_int32
-        L.limg_frame_v4_encode.argtypes = [
-            ctypes.POINTER(_Compressed),
+        L.limg_frame_encode.restype = ctypes.c_int32
+        L.limg_frame_encode.argtypes = [
+            ctypes.POINTER(_Compressed), ctypes.c_uint32,
             ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
             ctypes.POINTER(ctypes.c_size_t),
         ]
 
-        L.limg_frame_v4_decode.restype = ctypes.c_int32
-        L.limg_frame_v4_decode.argtypes = [
-            ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+        L.limg_frame_decode.restype = ctypes.c_int32
+        L.limg_frame_max_size.restype = ctypes.c_size_t
+        L.limg_frame_max_size.argtypes = [ctypes.POINTER(_Compressed)]
+
+        L.limg_jfif_write_tables.restype = ctypes.c_int32
+        L.limg_jfif_write_tables.argtypes = [ctypes.POINTER(_Params), _WriteFn, ctypes.c_void_p]
+
+        L.limg_frame_decode.argtypes = [
+            ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(_QuantTables),
             ctypes.POINTER(ctypes.POINTER(_Compressed)),
         ]
 
@@ -351,7 +399,7 @@ class LibImage:
         img = _Image()
         img.width = width
         img.height = height
-        img.colorspace = colorspace
+        img.format = LIMG_FORMAT_GRAY8 if channels == 1 else LIMG_FORMAT_RGB888
         img.data = rgb_flat.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8))
 
         flags = 0
@@ -412,25 +460,44 @@ class LibImage:
             message = self._lib.limg_error_string(err).decode()
             raise RuntimeError(f"{function} failed: {message} (code {err})")
 
-    def _image_and_params(self, pixels, quality_factor, dct_method, subsampling):
+    def _params(self, quality_factor, dct_method, subsampling, quality, tables, coefficients, flags=0):
+        if subsampling not in (LIMG_SUBSAMP_444, LIMG_SUBSAMP_422, LIMG_SUBSAMP_420, LIMG_SUBSAMP_400):
+            raise ValueError("Invalid chroma subsampling")
+        if quality is not None and not 1 <= quality <= 100:
+            raise ValueError("quality goes from 1 to 100")
+        tables = _quant_tables(tables)
+        return _Params(quality_factor, self._resolve_method(dct_method), subsampling, flags,
+                       quality or 0, ctypes.pointer(tables) if tables else None, coefficients)
+
+    @staticmethod
+    def _image(pixels):
         """Describe an (h, w) or (h, w, 3) uint8 array. Keep the array alive."""
         pixels = np.ascontiguousarray(pixels)
         if pixels.dtype != np.uint8 or not (
                 pixels.ndim == 2 or (pixels.ndim == 3 and pixels.shape[2] == 3)):
             raise ValueError("Expected a uint8 array of shape (h, w) or (h, w, 3)")
-        colorspace = LIMG_COLORSPACE_GRAYSCALE if pixels.ndim == 2 else LIMG_COLORSPACE_RGB
-        _block_counts(pixels.shape[1], pixels.shape[0], colorspace, subsampling)
-        image = _Image(pixels.shape[1], pixels.shape[0], colorspace,
-                           pixels.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)))
-        params = _Params(quality_factor, self._resolve_method(dct_method), subsampling, 0)
-        return pixels, image, params
+        image = _Image(pixels.shape[1], pixels.shape[0],
+                       LIMG_FORMAT_GRAY8 if pixels.ndim == 2 else LIMG_FORMAT_RGB888,
+                       pixels.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)), 0)
+        return pixels, image
 
     def encode_jpeg(self, pixels: np.ndarray, quality_factor: float = 0.5,
                     dct_method: str = "loeffler",
-                    subsampling: int = LIMG_SUBSAMP_420) -> bytes:
-        """Return the contents of a standard .jpg file."""
-        pixels, image, params = self._image_and_params(
-            pixels, quality_factor, dct_method, subsampling)
+                    subsampling: int = LIMG_SUBSAMP_420, *,
+                    quality: int | None = None, tables=None, coefficients: int = 0,
+                    optimize: bool = False, omit_app0: bool = False,
+                    omit_huffman_tables: bool = False, omit_quant_tables: bool = False) -> bytes:
+        """Return the contents of a standard .jpg file.
+
+        quality (1 to 100) overrides quality_factor. tables is a (luma, chroma)
+        pair of 64 steps. Files made with omit_..._tables need jpeg_tables().
+        """
+        pixels, image = self._image(pixels)
+        flags = (LIMG_FLAG_JPG_OPTIMIZE_HUFFMAN * bool(optimize) |
+                 LIMG_FLAG_JPG_OMIT_APP0 * bool(omit_app0) |
+                 LIMG_FLAG_JPG_OMIT_HUFFMAN_TABLES * bool(omit_huffman_tables) |
+                 LIMG_FLAG_JPG_OMIT_QUANT_TABLES * bool(omit_quant_tables))
+        params = self._params(quality_factor, dct_method, subsampling, quality, tables, coefficients, flags)
         length = ctypes.c_size_t()
         err = self._lib.limg_jfif_encode_buffer(
             ctypes.byref(image), ctypes.byref(params), None, 0, ctypes.byref(length))
@@ -442,37 +509,63 @@ class LibImage:
             "limg_jfif_encode_buffer")
         return bytes(buf)
 
+    def jpeg_tables(self, quality_factor: float = 0.5, *, quality: int | None = None,
+                    tables=None) -> bytes:
+        """Tables for files made with omit_huffman_tables and omit_quant_tables.
+
+        jpeg_tables(...)[:-2] + file[2:] is a complete .jpg.
+        """
+        params = self._params(quality_factor, "loeffler", LIMG_SUBSAMP_444, quality, tables, 0)
+        out = bytearray()
+
+        def write(_context, data, length):
+            out.extend(ctypes.string_at(data, length))
+            return 0
+
+        self._check(self._lib.limg_jfif_write_tables(ctypes.byref(params), _WriteFn(write), None),
+                    "limg_jfif_write_tables")
+        return bytes(out)
+
     def encode_frame(self, pixels: np.ndarray, quality_factor: float = 0.5,
                      dct_method: str = "loeffler",
-                     subsampling: int = LIMG_SUBSAMP_420) -> bytes:
-        """Compress an image into a self-describing frame (v4)."""
-        pixels, image, params = self._image_and_params(
-            pixels, quality_factor, dct_method, subsampling)
+                     subsampling: int = LIMG_SUBSAMP_420, *,
+                     quality: int | None = None, tables=None, coefficients: int = 0,
+                     huffman: bool = False, payload_crc: bool = True,
+                     omit_tables: bool = False) -> bytes:
+        """Compress an image into a self-describing frame."""
+        pixels, image = self._image(pixels)
+        params = self._params(quality_factor, dct_method, subsampling, quality, tables, coefficients)
+        frame_flags = (LIMG_FRAME_HUFFMAN * bool(huffman) |
+                       LIMG_FRAME_NO_PAYLOAD_CRC * (not payload_crc) |
+                       LIMG_FRAME_OMIT_TABLES * bool(omit_tables))
         comp = ctypes.POINTER(_Compressed)()
         self._check(self._lib.limg_compress(
             ctypes.byref(image), ctypes.byref(params), ctypes.byref(comp)), "limg_compress")
         try:
-            blocks = comp.contents.num_blocks_y + 2 * comp.contents.num_blocks_chroma
-            buf = (ctypes.c_uint8 * (LIMG_FRAME_V4_OVERHEAD + 191 * blocks))()
+            buf = (ctypes.c_uint8 * self._lib.limg_frame_max_size(comp))()
             length = ctypes.c_size_t()
-            self._check(self._lib.limg_frame_v4_encode(
-                comp, buf, len(buf), ctypes.byref(length)), "limg_frame_v4_encode")
+            self._check(self._lib.limg_frame_encode(
+                comp, frame_flags, buf, len(buf), ctypes.byref(length)), "limg_frame_encode")
             return bytes(memoryview(buf)[:length.value])
         finally:
             self._lib.limg_free_compressed(comp)
 
-    def decode_frame(self, data: bytes) -> np.ndarray:
-        """Decode a self-describing frame (v4) into an (h, w) or (h, w, 3) array."""
+    def decode_frame(self, data: bytes, tables=None) -> np.ndarray:
+        """Decode a self-describing frame into an (h, w) or (h, w, 3) array.
+
+        tables is only needed for frames made with omit_tables.
+        """
         buf = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
         comp = ctypes.POINTER(_Compressed)()
-        self._check(self._lib.limg_frame_v4_decode(buf, len(data), ctypes.byref(comp)),
-                    "limg_frame_v4_decode")
+        tables = _quant_tables(tables)
+        self._check(self._lib.limg_frame_decode(
+            buf, len(data), ctypes.byref(tables) if tables else None, ctypes.byref(comp)),
+            "limg_frame_decode")
         image = ctypes.POINTER(_Image)()
         try:
             self._check(self._lib.limg_decompress(comp, ctypes.byref(image)), "limg_decompress")
             result = image.contents
-            shape = ((result.height, result.width)
-                     if result.colorspace == LIMG_COLORSPACE_GRAYSCALE
+            shape = ((result.height, result.width) if result.format == LIMG_FORMAT_GRAY8
                      else (result.height, result.width, 3))
             return np.ctypeslib.as_array(result.data, shape=shape).copy()
         finally:
@@ -564,14 +657,14 @@ class LibImage:
             comp.cb_quantized = None
             comp.cr_quantized = None
 
-        buf_size = LIMG_FRAME_HEADER_SIZE + (nb_y + 2 * nb_c) * 191
+        buf_size = LIMG_FRAME_MINIMAL_HEADER_SIZE + (nb_y + 2 * nb_c) * 191
         if buf_size > 0x7fffffff:
             raise ValueError("Frame exceeds codec size limit")
         buf = (ctypes.c_uint8 * buf_size)()
 
-        n = self._lib.limg_frame_encode(ctypes.byref(comp), buf, buf_size)
+        n = self._lib.limg_frame_minimal_encode(ctypes.byref(comp), buf, buf_size)
         if n < 0:
-            raise RuntimeError("limg_frame_encode failed")
+            raise RuntimeError("limg_frame_minimal_encode failed")
 
         return bytes(buf[:n])
 
@@ -599,10 +692,10 @@ class LibImage:
 
         comp_ptr.contents.flags = flags
         buf = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
-        consumed = self._lib.limg_frame_decode(buf, len(data), comp_ptr)
+        consumed = self._lib.limg_frame_minimal_decode(buf, len(data), comp_ptr)
         if consumed < 0:
             self._lib.limg_free_compressed(comp_ptr)
-            raise ValueError("limg_frame_decode failed")
+            raise ValueError("limg_frame_minimal_decode failed")
 
         comp = comp_ptr.contents
         nb_y = comp.num_blocks_y

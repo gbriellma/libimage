@@ -20,6 +20,8 @@ TEST_SRC = $(SRC_DIR)/test_validation.c
 TEST_BIN = $(BIN_DIR)/test_validation
 LIT_SRC  = tests/test_literature.c
 LIT_BIN  = $(BIN_DIR)/test_literature
+ESP_SRC  = tests/test_no_psram.c
+ESP_BIN  = $(BIN_DIR)/test_no_psram
 HEADERS  = $(wildcard include/*.h $(SRC_DIR)/*.h)
 
 # -- Build rules --------------------------------------------------------
@@ -53,12 +55,13 @@ $(BIN_DIR)/example: example/example.c $(LIBRARY)
 $(BIN_DIR)/process_images: example/process_images.c $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 
-test: $(TEST_BIN) $(LIT_BIN)
+test: $(TEST_BIN) $(LIT_BIN) $(ESP_BIN)
 
 # Build and run every test; stops at the first failing suite.
 check: test
 	./$(TEST_BIN)
 	./$(LIT_BIN)
+	./$(ESP_BIN)
 
 $(TEST_BIN): $(TEST_SRC) $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
@@ -66,6 +69,12 @@ $(TEST_BIN): $(TEST_SRC) $(LIBRARY)
 
 $(LIT_BIN): $(LIT_SRC) $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	@echo "  Test compiled: $@"
+
+# Compiles the library sources again, with the ESP code path enabled.
+$(ESP_BIN): $(ESP_SRC) $(LIB_SRCS) $(HEADERS) $(wildcard tests/esp_stub/*.h tests/esp_stub/freertos/*.h)
+	@mkdir -p $(BIN_DIR)
+	$(CC) $(CFLAGS) -DESP_PLATFORM -Itests/esp_stub $< $(LIB_SRCS) -lm -o $@
 	@echo "  Test compiled: $@"
 
 clean:

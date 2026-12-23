@@ -19,15 +19,16 @@
 #include <string.h>
 #include "jpeg_codec.h"
 
-/* Use PSRAM for large allocations on ESP32 */
+/* Large buffers prefer PSRAM on ESP32 and fall back to internal RAM, so that
+ * boards without PSRAM still work with images that fit. */
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#define CODEC_CALLOC(n, sz) heap_caps_calloc((n), (sz), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define CODEC_CALLOC(n, sz) heap_caps_calloc_prefer((n), (sz), 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT)
 #define CODEC_CALLOC_SMALL(n, sz) heap_caps_calloc((n), (sz), MALLOC_CAP_8BIT)
-#define CODEC_MALLOC(bytes) heap_caps_malloc((bytes), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define CODEC_MALLOC(bytes) heap_caps_malloc_prefer((bytes), 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT)
 #define CODEC_MALLOC_SMALL(bytes) heap_caps_malloc((bytes), MALLOC_CAP_8BIT)
 #define CODEC_FREE(p) heap_caps_free((p))
 #define CODEC_YIELD_EVERY(b, n) do { if ((((b) + 1) & ((n)-1)) == 0) taskYIELD(); } while(0)

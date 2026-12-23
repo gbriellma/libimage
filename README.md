@@ -159,7 +159,9 @@ block   = [DC, int16 LE] then [zero run, uint8][AC, int16 LE]...; run 0 + value 
 
 Sender and receiver must agree on dimensions, transform, `k`, color space,
 subsampling, and flags. The frame has no checksum, so add one on unreliable
-links. Frames of versions 1 and 2 are still decoded.
+links. Frames of versions 1 and 2 are still decoded, with their original
+rounding. Version 3 frames written by libimage 2.0.0 also decode, but pixels can
+differ slightly because 2.1.0 no longer rounds between the two inverse passes.
 
 ### Python
 
@@ -372,7 +374,10 @@ Use `jpeg_frame_encode` e `jpeg_frame_decode`, como no
 [exemplo em inglês](#sending-a-compressed-image), que também descreve o formato
 dos bytes. Encoder e decoder precisam combinar dimensões, transformada, `k`,
 espaço de cor, subamostragem e flags. O frame não tem checksum: acrescente um em
-enlaces não confiáveis. Frames das versões 1 e 2 continuam sendo decodificados.
+enlaces não confiáveis. Frames das versões 1 e 2 continuam sendo decodificados,
+com o arredondamento original. Frames da versão 3 gravados pela libimage 2.0.0
+também são aceitos, mas os pixels podem mudar ligeiramente, porque a 2.1.0 não
+arredonda mais entre as duas passadas da inversa.
 
 ### Python e ESP-IDF
 

@@ -11,7 +11,7 @@
  *   [JFIF] JPEG File Interchange Format 1.02
  */
 
-#include "jpeg_codec.h"
+#include "libimage.h"
 #include "internal.h"
 
 #include <math.h>
@@ -37,7 +37,7 @@ typedef void (*transform_2d)(const int32_t *, int32_t *);
 
 typedef struct {
     const char *name;
-    jpeg_dct_method_t id;
+    limg_dct_method_t id;
     transform_2d forward, inverse;
     int exact_dct;            /* the kernel is the DCT itself, not an approximation */
     double scale;             /* kernel output = scale * published matrix, per 1-D pass */
@@ -45,13 +45,13 @@ typedef struct {
 } method_t;
 
 static const method_t METHODS[] = {
-    {"Loeffler",     JPEG_DCT_LOEFFLER,    dct_loeffler_2d,    idct_loeffler_2d,    1, 1, 0, 0, 0, 0},
-    {"Matrix",       JPEG_DCT_MATRIX,      dct_matrix_2d,      idct_matrix_2d,      1, 1, 0, 0, 0, 0},
-    {"RDCT",         JPEG_DCT_RDCT,        dct_rdct_2d,        idct_rdct_2d,        0, 1,
+    {"Loeffler",     LIMG_DCT_LOEFFLER,    limgi_dct_loeffler_2d,    limgi_idct_loeffler_2d,    1, 1, 0, 0, 0, 0},
+    {"Matrix",       LIMG_DCT_MATRIX,      limgi_dct_matrix_2d,      limgi_idct_matrix_2d,      1, 1, 0, 0, 0, 0},
+    {"RDCT",         LIMG_DCT_RDCT,        limgi_dct_rdct_2d,        limgi_idct_rdct_2d,        0, 1,
      1.7945, 0.0098, 8.1827, 87.4297},
-    {"Silveira j=3", JPEG_DCT_SILVEIRA_J3, dct_silveira_j3_2d, idct_silveira_j3_2d, 0, 1,
+    {"Silveira j=3", LIMG_DCT_SILVEIRA_J3, limgi_dct_silveira_j3_2d, limgi_idct_silveira_j3_2d, 0, 1,
      5.0493, 0.0246, 7.9207, 85.3793},
-    {"Silveira j=7", JPEG_DCT_SILVEIRA_J7, dct_silveira_j7_2d, idct_silveira_j7_2d, 0, 2,
+    {"Silveira j=7", LIMG_DCT_SILVEIRA_J7, limgi_dct_silveira_j7_2d, limgi_idct_silveira_j7_2d, 0, 2,
      2.1443, 0.0083, 8.4261, 89.1383},
 };
 #define NUM_METHODS ((int)(sizeof(METHODS) / sizeof(METHODS[0])))
@@ -100,8 +100,8 @@ static void published_matrix(const method_t *m, double t[8][8])
     static const double J7[9]   = {0, 1, .5, .5, 1, 1, .5, .5, 1};
 
     if (m->exact_dct) exact_dct(t);
-    else parametric_matrix(m->id == JPEG_DCT_RDCT ? RDCT :
-                           m->id == JPEG_DCT_SILVEIRA_J3 ? J3 : J7, t);
+    else parametric_matrix(m->id == LIMG_DCT_RDCT ? RDCT :
+                           m->id == LIMG_DCT_SILVEIRA_J3 ? J3 : J7, t);
 }
 
 /* ------------------------------- Transforms ----------------------------- */
@@ -223,12 +223,12 @@ static void test_jpeg_tables(void)
 
     for (int i = 0; i < 64; i++) {
         int k2 = (i / 8 < 4 && i % 8 < 4) ? K2_CORNER[i / 8][i % 8] : 99;
-        if (Q50_LUMA[i] != K1[i] || Q50_CHROMA[i] != k2) tables = 0;
+        if (limgi_Q50_LUMA[i] != K1[i] || limgi_Q50_CHROMA[i] != k2) tables = 0;
     }
     CHECK(tables, "quantization tables equal T.81 K.1 and K.2");
 
     for (int i = 0; i < 64; i++) {   /* Walk the diagonals of [T81] Figure A.6. */
-        if (ZIGZAG_SCAN[i] != y * 8 + x || ZIGZAG_ORDER[y * 8 + x] != i) zigzag = 0;
+        if (limgi_ZIGZAG_SCAN[i] != y * 8 + x || limgi_ZIGZAG_ORDER[y * 8 + x] != i) zigzag = 0;
         if ((x + y) % 2 == 0) {
             if (x == 7) y++;
             else if (y == 0) x++;
@@ -253,7 +253,7 @@ static void test_color_conversion(void)
         for (int g = 0; g < 256; g += 5)
             for (int b = 0; b < 256; b += 5) {
                 int32_t y, cb, cr;
-                rgb_to_ycbcr((uint8_t)r, (uint8_t)g, (uint8_t)b, &y, &cb, &cr);
+                limgi_rgb_to_ycbcr((uint8_t)r, (uint8_t)g, (uint8_t)b, &y, &cb, &cr);
                 double ey  = 0.299 * r + 0.587 * g + 0.114 * b - 128;
                 double ecb = -0.168736 * r - 0.331264 * g + 0.5 * b;
                 double ecr = 0.5 * r - 0.418688 * g - 0.081312 * b;
@@ -271,7 +271,7 @@ static void test_color_conversion(void)
 /* Saturated chroma reaches the int16 limit of the RLE payload. */
 static void test_saturated_colors_serialize(void)
 {
-    static const jpeg_subsampling_t MODES[] = {JPEG_SUBSAMP_444, JPEG_SUBSAMP_422, JPEG_SUBSAMP_420};
+    static const limg_subsampling_t MODES[] = {LIMG_SUBSAMP_444, LIMG_SUBSAMP_422, LIMG_SUBSAMP_420};
     uint8_t pixels[16 * 16 * 3], payload[191 * 12];
     int ok = 1;
 
@@ -279,12 +279,12 @@ static void test_saturated_colors_serialize(void)
         for (int s = 0; s < 3; s++) {
             memset(pixels, 0, sizeof(pixels));
             for (int i = channel; i < (int)sizeof(pixels); i += 3) pixels[i] = 255;
-            jpeg_image_t image = {16, 16, JPEG_COLORSPACE_RGB, pixels};
-            jpeg_params_t params = {1.0f, JPEG_DCT_SILVEIRA_J7, MODES[s], JPEG_FLAG_SKIP_QUANTIZATION};
-            jpeg_compressed_t *comp = NULL;
-            if (jpeg_compress(&image, &params, &comp) != JPEG_SUCCESS ||
-                jpeg_frame_payload_encode(comp, payload, sizeof(payload)) < 0) ok = 0;
-            jpeg_free_compressed(comp);
+            limg_image_t image = {.width = 16, .height = 16, .format = LIMG_FORMAT_RGB888, .data = pixels};
+            limg_params_t params = {.quality_factor = 1.0f, .dct_method = LIMG_DCT_SILVEIRA_J7, .subsampling = MODES[s], .flags = LIMG_FLAG_SKIP_QUANTIZATION};
+            limg_compressed_t *comp = NULL;
+            if (limg_compress(&image, &params, &comp) != LIMG_SUCCESS ||
+                limg_frame_payload_encode(comp, 0, payload, sizeof(payload)) < 0) ok = 0;
+            limg_free_compressed(comp);
         }
     CHECK(ok, "saturated red and blue serialize with j=7 and no quantization");
 }
@@ -308,12 +308,12 @@ static void test_edge_replication(void)
                 for (int c = 0; c < channels; c++)
                     padded[(y * PW + x) * channels + c] = small[(sy * W + sx) * channels + c];
             }
-        for (int s = JPEG_SUBSAMP_444; s <= JPEG_SUBSAMP_420; s++) {
-            jpeg_colorspace_t space = gray ? JPEG_COLORSPACE_GRAYSCALE : JPEG_COLORSPACE_RGB;
-            jpeg_image_t a = {W, H, space, small}, b = {PW, PH, space, padded};
-            jpeg_params_t params = {0.5f, JPEG_DCT_MATRIX, (jpeg_subsampling_t)s, 0};
-            jpeg_compressed_t *ca = NULL, *cb = NULL;
-            if (jpeg_compress(&a, &params, &ca) || jpeg_compress(&b, &params, &cb)) ok = 0;
+        for (int s = LIMG_SUBSAMP_444; s <= LIMG_SUBSAMP_420; s++) {
+            limg_format_t space = gray ? LIMG_FORMAT_GRAY8 : LIMG_FORMAT_RGB888;
+            limg_image_t a = {.width = W, .height = H, .format = space, .data = small}, b = {.width = PW, .height = PH, .format = space, .data = padded};
+            limg_params_t params = {.quality_factor = 0.5f, .dct_method = LIMG_DCT_MATRIX, .subsampling = (limg_subsampling_t)s};
+            limg_compressed_t *ca = NULL, *cb = NULL;
+            if (limg_compress(&a, &params, &ca) || limg_compress(&b, &params, &cb)) ok = 0;
             else {
                 int bw = (W + 7) / 8, pbw = PW / 8;
                 for (int by = 0; by < (H + 7) / 8; by++)
@@ -321,15 +321,15 @@ static void test_edge_replication(void)
                         if (memcmp(ca->y_quantized + (by * bw + bx) * 64,
                                    cb->y_quantized + (by * pbw + bx) * 64,
                                    64 * sizeof(int32_t))) ok = 0;
-                if (!gray && s != JPEG_SUBSAMP_444 &&
+                if (!gray && s != LIMG_SUBSAMP_444 &&
                     (ca->num_blocks_chroma != cb->num_blocks_chroma ||
                      memcmp(ca->cb_quantized, cb->cb_quantized,
                             (size_t)ca->num_blocks_chroma * 64 * sizeof(int32_t)) ||
                      memcmp(ca->cr_quantized, cb->cr_quantized,
                             (size_t)ca->num_blocks_chroma * 64 * sizeof(int32_t)))) ok = 0;
             }
-            jpeg_free_compressed(ca);
-            jpeg_free_compressed(cb);
+            limg_free_compressed(ca);
+            limg_free_compressed(cb);
         }
     }
     CHECK(ok, "partial blocks replicate the last column and line");
@@ -343,39 +343,39 @@ static void test_extreme_payload(void)
     int ok = 1;
     for (int m = 0; m < NUM_METHODS; m++)
         for (int sign = 0; sign < 2; sign++) {
-            jpeg_compressed_t *comp = jpeg_frame_alloc_compressed(8, 8, JPEG_SUBSAMP_444,
-                                                                  JPEG_COLORSPACE_GRAYSCALE);
-            jpeg_image_t *image = NULL;
+            limg_compressed_t *comp = limg_frame_alloc_compressed(8, 8, LIMG_SUBSAMP_444,
+                                                                  LIMG_COLORSPACE_GRAYSCALE);
+            limg_image_t *image = NULL;
             if (!comp) { ok = 0; continue; }
             comp->quality_factor = 32.0f;
             comp->dct_method = METHODS[m].id;
             comp->y_quantized[0] = sign ? INT16_MIN : INT16_MAX;
-            if (jpeg_decompress(comp, &image) != JPEG_SUCCESS) ok = 0;
+            if (limg_decompress(comp, &image) != LIMG_SUCCESS) ok = 0;
             else
                 for (int i = 0; i < 64; i++)
                     if (image->data[i] != (sign ? 0 : 255)) ok = 0;
-            jpeg_free_image(image);
+            limg_free_image(image);
             image = NULL;
             /* Every coefficient at the limit: meaningful under UBSan. */
             for (int i = 0; i < 64; i++)
                 comp->y_quantized[i] = ((i + i / 8 + sign) & 1) ? INT16_MIN : INT16_MAX;
-            if (jpeg_decompress(comp, &image) != JPEG_SUCCESS) ok = 0;
-            jpeg_free_image(image);
+            if (limg_decompress(comp, &image) != LIMG_SUCCESS) ok = 0;
+            limg_free_image(image);
             image = NULL;
             /* In-memory coefficients may exceed what a frame can carry. */
             for (int i = 0; i < 64; i++)
                 comp->y_quantized[i] = sign ? INT32_MIN : INT32_MAX;
-            comp->flags = JPEG_FLAG_SKIP_QUANTIZATION;
-            if (jpeg_decompress(comp, &image) != JPEG_SUCCESS) ok = 0;
-            jpeg_free_image(image);
-            jpeg_free_compressed(comp);
+            comp->flags = LIMG_FLAG_SKIP_QUANTIZATION;
+            if (limg_decompress(comp, &image) != LIMG_SUCCESS) ok = 0;
+            limg_free_image(image);
+            limg_free_compressed(comp);
         }
     CHECK(ok, "extreme DC coefficients saturate to black and white");
 }
 
 int main(void)
 {
-    printf("libimage literature conformance %s\n", jpeg_version());
+    printf("libimage literature conformance %s\n", limg_version());
 
     for (int m = 0; m < NUM_METHODS; m++) {
         test_forward_matches_matrix(&METHODS[m]);

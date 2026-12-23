@@ -1,14 +1,14 @@
 /* codec_utils.c - Shared utility functions for the canonical int32 codec.
  *
- * Contains: jpeg_free_compressed, jpeg_free_image, jpeg_version,
- *           jpeg_error_string.
+ * Contains: limg_free_compressed, limg_free_image, limg_version,
+ *           limg_error_string.
  */
 
-#include "../include/jpeg_codec.h"
-#include "../include/internal.h"
+#include "libimage.h"
+#include "internal.h"
 #include <stdio.h>
 
-void jpeg_free_compressed(jpeg_compressed_t *compressed) {
+void limg_free_compressed(limg_compressed_t *compressed) {
     if (compressed) {
         CODEC_FREE(compressed->y_coeffs);
         CODEC_FREE(compressed->y_quantized);
@@ -20,7 +20,7 @@ void jpeg_free_compressed(jpeg_compressed_t *compressed) {
     }
 }
 
-void jpeg_free_image(jpeg_image_t *image) {
+void limg_free_image(limg_image_t *image) {
     if (image) {
         CODEC_FREE(image->data);
         CODEC_FREE(image);
@@ -28,28 +28,32 @@ void jpeg_free_image(jpeg_image_t *image) {
 }
 
 /* Thread-safe: compile-time string literal, no static buffer */
-const char* jpeg_version(void) {
+const char* limg_version(void) {
 #define STRINGIFY_(x) #x
 #define STRINGIFY(x)  STRINGIFY_(x)
-    return STRINGIFY(JPEG_VERSION_MAJOR) "."
-           STRINGIFY(JPEG_VERSION_MINOR) "."
-           STRINGIFY(JPEG_VERSION_PATCH);
+    return STRINGIFY(LIMG_VERSION_MAJOR) "."
+           STRINGIFY(LIMG_VERSION_MINOR) "."
+           STRINGIFY(LIMG_VERSION_PATCH);
 #undef STRINGIFY
 #undef STRINGIFY_
 }
 
-const char* jpeg_error_string(jpeg_error_t error) {
+const char* limg_error_string(limg_error_t error) {
     switch (error) {
-        case JPEG_SUCCESS:                  return "Success";
-        case JPEG_ERROR_NULL_POINTER:       return "Null pointer";
-        case JPEG_ERROR_INVALID_DIMENSIONS: return "Invalid dimensions";
-        case JPEG_ERROR_ALLOCATION_FAILED:  return "Allocation failed";
-        case JPEG_ERROR_INVALID_METHOD:     return "Invalid DCT method";
-        case JPEG_ERROR_INVALID_COLORSPACE: return "Invalid colorspace";
-        case JPEG_ERROR_INVALID_FRAME:      return "Invalid frame";
-        case JPEG_ERROR_BUFFER_TOO_SMALL:   return "Buffer too small";
-        case JPEG_ERROR_INVALID_SUBSAMPLING:return "Invalid subsampling";
-        case JPEG_ERROR_INVALID_QUALITY:    return "Invalid quality factor";
+        case LIMG_SUCCESS:                  return "Success";
+        case LIMG_ERROR_NULL_POINTER:       return "Null pointer";
+        case LIMG_ERROR_INVALID_DIMENSIONS: return "Invalid dimensions";
+        case LIMG_ERROR_ALLOCATION_FAILED:  return "Allocation failed";
+        case LIMG_ERROR_INVALID_METHOD:     return "Invalid DCT method";
+        case LIMG_ERROR_INVALID_COLORSPACE: return "Invalid colorspace";
+        case LIMG_ERROR_INVALID_FRAME:      return "Invalid frame";
+        case LIMG_ERROR_BUFFER_TOO_SMALL:   return "Buffer too small";
+        case LIMG_ERROR_INVALID_SUBSAMPLING:return "Invalid subsampling";
+        case LIMG_ERROR_INVALID_QUALITY:    return "Invalid quality factor";
+        case LIMG_ERROR_WRITE_FAILED:       return "Write failed";
+        case LIMG_ERROR_INCOMPLETE_IMAGE:   return "Incomplete image";
+        case LIMG_ERROR_CHECKSUM:           return "Checksum mismatch";
+        case LIMG_ERROR_UNSUPPORTED:        return "Option not supported in this combination or build";
         default:                            return "Unknown error";
     }
 }

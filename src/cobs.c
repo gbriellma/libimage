@@ -14,9 +14,9 @@
  *            IEEE/ACM Transactions on Networking, 1999.
  */
 
-#include "../include/jpeg_codec.h"
+#include "libimage.h"
 
-int32_t jpeg_cobs_encode(const uint8_t *input, int32_t input_len,
+int32_t limg_cobs_encode(const uint8_t *input, int32_t input_len,
                          uint8_t *output, int32_t max_len)
 {
     if (!input || !output || input_len < 0) return -1;
@@ -58,7 +58,7 @@ int32_t jpeg_cobs_encode(const uint8_t *input, int32_t input_len,
     return out_pos;
 }
 
-int32_t jpeg_cobs_decode(const uint8_t *input, int32_t input_len,
+int32_t limg_cobs_decode(const uint8_t *input, int32_t input_len,
                          uint8_t *output, int32_t max_len)
 {
     if (!input || !output || input_len < 1) return -1;

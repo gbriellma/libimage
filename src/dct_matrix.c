@@ -45,27 +45,27 @@ static void inverse(const float *src, float *dst)
 }
 
 
-void dct_matrix_1d(const int32_t *in, int32_t *out)
+void limgi_dct_matrix_1d(const int32_t *in, int32_t *out)
 {
     transform_float_1d(in, out, forward, 1.0f);
 }
 
-void idct_matrix_1d(const int32_t *in, int32_t *out)
+void limgi_idct_matrix_1d(const int32_t *in, int32_t *out)
 {
     transform_float_1d(in, out, inverse, 1.0f);
 }
 
-void dct_matrix_2d(const int32_t *in, int32_t *out)
+void limgi_dct_matrix_2d(const int32_t *in, int32_t *out)
 {
     transform_float_2d(in, out, forward, 1.0f, 0);
 }
 
-void idct_matrix_2d(const int32_t *in, int32_t *out)
+void limgi_idct_matrix_2d(const int32_t *in, int32_t *out)
 {
     transform_float_2d(in, out, inverse, 1.0f, 1);
 }
 
-void idct_matrix_legacy_2d(const int32_t *in, int32_t *out)
+void limgi_idct_matrix_legacy_2d(const int32_t *in, int32_t *out)
 {
     inverse_float_legacy_2d(in, out, inverse);
 }

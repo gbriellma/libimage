@@ -72,11 +72,11 @@ static void inverse(const int32_t *src, int32_t *dst)
     dst[7] = s07-d07;
 }
 
-/* apply_approx_norm_correction() is defined in quantization.c */
+/* limgi_apply_approx_norm_correction() is defined in quantization.c */
 
 /* -- Public API --------------------------------------------------------- */
 
-void dct_rdct_2d(const int32_t *in, int32_t *out)
+void limgi_dct_rdct_2d(const int32_t *in, int32_t *out)
 {
     int32_t temp[64];
 
@@ -101,12 +101,12 @@ void dct_rdct_2d(const int32_t *in, int32_t *out)
     }
 }
 
-void idct_rdct_2d(const int32_t *in, int32_t *out)
+void limgi_idct_rdct_2d(const int32_t *in, int32_t *out)
 {
     inverse_int_2d(in, out, inverse, 24);
 }
 
-void idct_rdct_legacy_2d(const int32_t *in, int32_t *out)
+void limgi_idct_rdct_legacy_2d(const int32_t *in, int32_t *out)
 {
     inverse_int_legacy_2d(in, out, inverse, 24);
 }

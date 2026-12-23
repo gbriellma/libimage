@@ -120,27 +120,27 @@ static void inverse_v2(const float *src, float *dst)
     dst[4] = (s34_4 - d34_4) / 8.0f;
 }
 
-void dct_loeffler_1d(const int32_t *in, int32_t *out)
+void limgi_dct_loeffler_1d(const int32_t *in, int32_t *out)
 {
     transform_float_1d(in, out, forward, LOEFFLER_SCALE_1D);
 }
 
-void idct_loeffler_1d(const int32_t *in, int32_t *out)
+void limgi_idct_loeffler_1d(const int32_t *in, int32_t *out)
 {
     transform_float_1d(in, out, inverse, LOEFFLER_SCALE_1D);
 }
 
-void dct_loeffler_2d(const int32_t *in, int32_t *out)
+void limgi_dct_loeffler_2d(const int32_t *in, int32_t *out)
 {
     transform_float_2d(in, out, forward, LOEFFLER_SCALE_2D, 0);
 }
 
-void idct_loeffler_2d(const int32_t *in, int32_t *out)
+void limgi_idct_loeffler_2d(const int32_t *in, int32_t *out)
 {
     transform_float_2d(in, out, inverse, LOEFFLER_SCALE_2D, 1);
 }
 
-void idct_loeffler_legacy_2d(const int32_t *in, int32_t *out)
+void limgi_idct_loeffler_legacy_2d(const int32_t *in, int32_t *out)
 {
     inverse_float_legacy_2d(in, out, inverse_v2);
 }

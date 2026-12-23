@@ -15,12 +15,12 @@
  * specific to this library: T.81 F.1.2 codes DC differences and Huffman symbols.
  */
 
-#include "../include/internal.h"
+#include "internal.h"
 #include <string.h>
 
 #ifdef ESP_PLATFORM
 #include "esp_log.h"
-static const char *RLE_TAG = "jpeg_rle";
+static const char *RLE_TAG = "limg_rle";
 #define RLE_LOGI(...) ESP_LOGI(RLE_TAG, __VA_ARGS__)
 #define RLE_LOGE(...) ESP_LOGE(RLE_TAG, __VA_ARGS__)
 #define RLE_PROGRESS_STEP_BLOCKS 128
@@ -40,9 +40,9 @@ static const char *RLE_TAG = "jpeg_rle";
 
 /* Standard JPEG zigzag scan order (ITU-T T.81, Figure A.6)
  * Maps zigzag position -> raster (row-major) position.
- * Usage: zigzag_output[z] = block[ZIGZAG_SCAN[z]]
+ * Usage: zigzag_output[z] = block[limgi_ZIGZAG_SCAN[z]]
  */
-const int32_t ZIGZAG_SCAN[64] = {
+const int32_t limgi_ZIGZAG_SCAN[64] = {
      0,  1,  8, 16,  9,  2,  3, 10,
     17, 24, 32, 25, 18, 11,  4,  5,
     12, 19, 26, 33, 40, 48, 41, 34,
@@ -55,14 +55,14 @@ const int32_t ZIGZAG_SCAN[64] = {
 
 /* ========== Zigzag scan / unscan ========== */
 
-void jpeg_zigzag_scan(const int32_t block[64], int32_t output[64]) {
+void limg_zigzag_scan(const int32_t block[64], int32_t output[64]) {
     for (int i = 0; i < 64; i++)
-        output[i] = block[ZIGZAG_SCAN[i]];
+        output[i] = block[limgi_ZIGZAG_SCAN[i]];
 }
 
-void jpeg_zigzag_unscan(const int32_t zigzag[64], int32_t output[64]) {
+void limg_zigzag_unscan(const int32_t zigzag[64], int32_t output[64]) {
     for (int i = 0; i < 64; i++)
-        output[ZIGZAG_SCAN[i]] = zigzag[i];
+        output[limgi_ZIGZAG_SCAN[i]] = zigzag[i];
 }
 
 static inline void store_i32_safe(int32_t *dst, int32_t value) {
@@ -77,7 +77,7 @@ static inline void store_i32_safe(int32_t *dst, int32_t value) {
 #endif
 }
 
-static void jpeg_zigzag_unscan_store_trace(const int32_t zigzag[64],
+static void limg_zigzag_unscan_store_trace(const int32_t zigzag[64],
                                            int32_t *output,
                                            int trace) {
 #ifndef ESP_PLATFORM
@@ -85,7 +85,7 @@ static void jpeg_zigzag_unscan_store_trace(const int32_t zigzag[64],
 #endif
 
     for (int i = 0; i < 64; i++) {
-        int idx = ZIGZAG_SCAN[i];
+        int idx = limgi_ZIGZAG_SCAN[i];
         int32_t *dst = &output[idx];
 
 #ifdef ESP_PLATFORM
@@ -256,13 +256,13 @@ static int32_t rle_decode_one(const uint8_t *in, int32_t in_len, int32_t zz[64],
 
 /* ========== Full-channel RLE encode / decode ========== */
 
-int32_t jpeg_rle_encode(const int32_t *quantized, int32_t num_blocks,
+int32_t limg_rle_encode(const int32_t *quantized, int32_t num_blocks,
                         uint8_t *output, int32_t max_len) {
     int32_t total = 0;
     int32_t zz[64];
 
     for (int b = 0; b < num_blocks; b++) {
-        jpeg_zigzag_scan(quantized + b * 64, zz);
+        limg_zigzag_scan(quantized + b * 64, zz);
         int32_t written = rle_encode_one(zz, output + total, max_len - total);
         if (written < 0) return -1;
         total += written;
@@ -271,7 +271,7 @@ int32_t jpeg_rle_encode(const int32_t *quantized, int32_t num_blocks,
     return total;
 }
 
-int32_t jpeg_rle_decode(const uint8_t *input, int32_t input_len,
+int32_t limg_rle_decode(const uint8_t *input, int32_t input_len,
                         int32_t *quantized, int32_t num_blocks) {
     int32_t total = 0;
     int32_t zz[64];
@@ -326,7 +326,7 @@ int32_t jpeg_rle_decode(const uint8_t *input, int32_t input_len,
                      (long)zz[0]);
         }
 #endif
-        jpeg_zigzag_unscan_store_trace(zz, quantized + b * 64, b == 0);
+        limg_zigzag_unscan_store_trace(zz, quantized + b * 64, b == 0);
 #ifdef ESP_PLATFORM
         if (b == 0) {
             RLE_LOGI("decode primeiro bloco stored consumed=%ld total=%ld dc=%ld",
@@ -350,7 +350,7 @@ int32_t jpeg_rle_decode(const uint8_t *input, int32_t input_len,
 
 /* ========== Statistics ========== */
 
-float jpeg_count_zeros_pct(const int32_t *quantized, int32_t num_blocks) {
+float limg_count_zeros_pct(const int32_t *quantized, int32_t num_blocks) {
     int32_t total = num_blocks * 64;
     int32_t zeros = 0;
 

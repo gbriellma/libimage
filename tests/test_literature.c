@@ -1,0 +1,247 @@
+/**
+ * @file test_literature.c
+ * @brief Conformance of libimage to the publications it implements.
+ *
+ * Expected values come from the publications, never from the library:
+ *
+ *   [LLM]  Loeffler, Ligtenberg, Moschytz, ICASSP 1989
+ *   [CB]   Cintra, Bayer, IEEE Signal Processing Letters 18(10), 2011
+ *   [SIL]  da Silveira et al., IEEE TCSVT 32(7), 2022 (arXiv:2206.00122)
+ *   [T81]  ITU-T T.81 | ISO/IEC 10918-1
+ *   [JFIF] JPEG File Interchange Format 1.02
+ */
+
+#include "jpeg_codec.h"
+#include "internal.h"
+
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PI 3.14159265358979323846
+
+static int g_failures = 0;
+
+#define CHECK(cond, ...)                         \
+    do {                                         \
+        int ok_ = (cond);                        \
+        printf("%s ", ok_ ? "[ok]" : "[FAIL]");  \
+        printf(__VA_ARGS__);                     \
+        printf("\n");                            \
+        if (!ok_) g_failures++;                  \
+    } while (0)
+
+typedef void (*transform_2d)(const int32_t *, int32_t *);
+
+typedef struct {
+    const char *name;
+    jpeg_dct_method_t id;
+    transform_2d forward, inverse;
+    int exact_dct;            /* the kernel is the DCT itself, not an approximation */
+    double scale;             /* kernel output = scale * published matrix, per 1-D pass */
+    double energy, mse, gain, efficiency;   /* [SIL] Table 2 */
+} method_t;
+
+static const method_t METHODS[] = {
+    {"Loeffler",     JPEG_DCT_LOEFFLER,    dct_loeffler_2d,    idct_loeffler_2d,    1, 1, 0, 0, 0, 0},
+    {"Matrix",       JPEG_DCT_MATRIX,      dct_matrix_2d,      idct_matrix_2d,      1, 1, 0, 0, 0, 0},
+    {"RDCT",         JPEG_DCT_RDCT,        dct_rdct_2d,        idct_rdct_2d,        0, 1,
+     1.7945, 0.0098, 8.1827, 87.4297},
+    {"Silveira j=3", JPEG_DCT_SILVEIRA_J3, dct_silveira_j3_2d, idct_silveira_j3_2d, 0, 1,
+     5.0493, 0.0246, 7.9207, 85.3793},
+    {"Silveira j=7", JPEG_DCT_SILVEIRA_J7, dct_silveira_j7_2d, idct_silveira_j7_2d, 0, 2,
+     2.1443, 0.0083, 8.4261, 89.1383},
+};
+#define NUM_METHODS ((int)(sizeof(METHODS) / sizeof(METHODS[0])))
+
+/* Deterministic generator, so that failures reproduce on every platform. */
+static uint32_t g_seed = 2463534242u;
+static int32_t random_in(int32_t lo, int32_t hi)
+{
+    g_seed ^= g_seed << 13;
+    g_seed ^= g_seed >> 17;
+    g_seed ^= g_seed << 5;
+    return lo + (int32_t)(g_seed % (uint32_t)(hi - lo + 1));
+}
+
+/* ---------------------------- Reference matrices ------------------------ */
+
+static void exact_dct(double c[8][8])
+{
+    for (int k = 0; k < 8; k++)
+        for (int n = 0; n < 8; n++)
+            c[k][n] = (k ? 0.5 : sqrt(0.125)) * cos(PI * k * (2 * n + 1) / 16.0);
+}
+
+/* T(a), [SIL] eq. (1) */
+static void parametric_matrix(const double a[9], double t[8][8])
+{
+    const double m[8][8] = {
+        {1, 1, 1, 1, 1, 1, 1, 1},
+        {1, a[1], a[2], 0, 0, -a[2], -a[1], -1},
+        {1, 0, 0, -1, -1, 0, 0, 1},
+        {a[3], 0, -1, -a[4], a[4], 1, 0, -a[3]},
+        {1, -1, -1, 1, 1, -1, -1, 1},
+        {a[5], -1, 0, a[6], -a[6], 0, 1, -a[5]},
+        {0, -1, 1, 0, 0, 1, -1, 0},
+        {0, -a[7], a[8], -1, 1, -a[8], a[7], 0},
+    };
+    memcpy(t, m, sizeof(m));
+}
+
+/* The matrix each kernel must implement, before its internal scale. */
+static void published_matrix(const method_t *m, double t[8][8])
+{
+    /* [SIL] Table 1; j=6 is the RDCT. Index 0 is unused. */
+    static const double RDCT[9] = {0, 1, 1, 1, 1, 1, 1, 1, 1};
+    static const double J3[9]   = {0, 1, 0, 0, 1, 1, 0, 0, 1};
+    static const double J7[9]   = {0, 1, .5, .5, 1, 1, .5, .5, 1};
+
+    if (m->exact_dct) exact_dct(t);
+    else parametric_matrix(m->id == JPEG_DCT_RDCT ? RDCT :
+                           m->id == JPEG_DCT_SILVEIRA_J3 ? J3 : J7, t);
+}
+
+/* ------------------------------- Transforms ----------------------------- */
+
+static void test_forward_matches_matrix(const method_t *m)
+{
+    double t[8][8], worst = 0.0;
+    published_matrix(m, t);
+
+    for (int trial = 0; trial < 2000; trial++) {
+        int32_t in[64], out[64];
+        for (int i = 0; i < 64; i++) in[i] = random_in(-128, 127);
+        m->forward(in, out);
+        for (int u = 0; u < 8; u++)
+            for (int v = 0; v < 8; v++) {
+                double sum = 0.0;
+                for (int y = 0; y < 8; y++)
+                    for (int x = 0; x < 8; x++) sum += t[u][y] * in[y * 8 + x] * t[v][x];
+                worst = fmax(worst, fabs(out[u * 8 + v] - sum * m->scale * m->scale));
+            }
+    }
+    /* Integer kernels are exact; float kernels round to the nearest integer. */
+    CHECK(worst <= (m->exact_dct ? 0.501 : 1e-9),
+          "%s: forward equals the published matrix (max error %.4f)", m->name, worst);
+}
+
+/* Figures of merit of [SIL] Section 3, computed from the kernel's own output. */
+static void test_figures_of_merit(const method_t *m)
+{
+    double c[8][8], h[8][8], r[8][8];
+    double energy = 0.0, mse = 0.0, log_gain = 0.0, diagonal = 0.0, total = 0.0;
+
+    if (m->exact_dct) return;
+    exact_dct(c);
+
+    for (int n = 0; n < 8; n++) {   /* Read the 1-D kernel through row 0. */
+        int32_t in[64] = {0}, out[64];
+        in[n] = 1;
+        m->forward(in, out);
+        for (int k = 0; k < 8; k++) h[k][n] = out[k];
+    }
+    for (int k = 0; k < 8; k++) {   /* Orthonormalize: C = S T, eq. (9). */
+        double norm = 0.0;
+        for (int n = 0; n < 8; n++) norm += h[k][n] * h[k][n];
+        for (int n = 0; n < 8; n++) h[k][n] /= sqrt(norm);
+    }
+    for (int i = 0; i < 8; i++)
+        for (int j = 0; j < 8; j++) {
+            r[i][j] = 0.0;
+            for (int p = 0; p < 8; p++)
+                for (int q = 0; q < 8; q++) {
+                    double rx = pow(0.95, abs(p - q));   /* AR(1), rho = 0.95 */
+                    r[i][j] += h[i][p] * rx * h[j][q];
+                    if (i == j)
+                        mse += (c[i][p] - h[i][p]) * rx * (c[i][q] - h[i][q]) / 8.0;
+                }
+            energy += PI * (c[i][j] - h[i][j]) * (c[i][j] - h[i][j]);
+            total += fabs(r[i][j]);
+            if (i == j) {
+                diagonal += fabs(r[i][j]);
+                log_gain -= log10(r[i][j]) * 10.0 / 8.0;
+            }
+        }
+
+    CHECK(fabs(energy - m->energy) < 1e-4 && fabs(mse - m->mse) < 1e-4,
+          "%s: error energy %.4f and MSE %.4f match Table 2", m->name, energy, mse);
+    /* Table 2 prints 7.9207 dB for j=3; the definition gives 7.9204 dB. */
+    CHECK(fabs(log_gain - m->gain) < 5e-4 && fabs(100 * diagonal / total - m->efficiency) < 1e-4,
+          "%s: coding gain %.4f and efficiency %.4f match Table 2",
+          m->name, log_gain, 100 * diagonal / total);
+}
+
+/* ------------------------------- JPEG tables ---------------------------- */
+
+static void test_jpeg_tables(void)
+{
+    /* [T81] Tables K.1 and K.2 */
+    static const int K1[64] = {
+        16, 11, 10, 16, 24, 40, 51, 61,     12, 12, 14, 19, 26, 58, 60, 55,
+        14, 13, 16, 24, 40, 57, 69, 56,     14, 17, 22, 29, 51, 87, 80, 62,
+        18, 22, 37, 56, 68, 109, 103, 77,   24, 35, 55, 64, 81, 104, 113, 92,
+        49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99
+    };
+    static const int K2_CORNER[4][4] = {
+        {17, 18, 24, 47}, {18, 21, 26, 66}, {24, 26, 56, 99}, {47, 66, 99, 99}
+    };
+    int tables = 1, zigzag = 1, x = 0, y = 0;
+
+    for (int i = 0; i < 64; i++) {
+        int k2 = (i / 8 < 4 && i % 8 < 4) ? K2_CORNER[i / 8][i % 8] : 99;
+        if (Q50_LUMA[i] != K1[i] || Q50_CHROMA[i] != k2) tables = 0;
+    }
+    CHECK(tables, "quantization tables equal T.81 K.1 and K.2");
+
+    for (int i = 0; i < 64; i++) {   /* Walk the diagonals of [T81] Figure A.6. */
+        if (ZIGZAG_SCAN[i] != y * 8 + x || ZIGZAG_ORDER[y * 8 + x] != i) zigzag = 0;
+        if ((x + y) % 2 == 0) {
+            if (x == 7) y++;
+            else if (y == 0) x++;
+            else { x++; y--; }
+        } else {
+            if (y == 7) x++;
+            else if (x == 0) y++;
+            else { x--; y++; }
+        }
+    }
+    CHECK(zigzag, "zig-zag scan follows T.81 Figure A.6");
+}
+
+/* ---------------------------------- Color ------------------------------- */
+
+static void test_color_conversion(void)
+{
+    double worst = 0.0;
+
+    for (int r = 0; r < 256; r += 5)
+        for (int g = 0; g < 256; g += 5)
+            for (int b = 0; b < 256; b += 5) {
+                int32_t y, cb, cr;
+                rgb_to_ycbcr((uint8_t)r, (uint8_t)g, (uint8_t)b, &y, &cb, &cr);
+                double ey  = 0.299 * r + 0.587 * g + 0.114 * b - 128;
+                double ecb = -0.168736 * r - 0.331264 * g + 0.5 * b;
+                double ecr = 0.5 * r - 0.418688 * g - 0.081312 * b;
+                worst = fmax(worst, fmax(fabs(y - ey), fmax(fabs(cb - ecb), fabs(cr - ecr))));
+            }
+    CHECK(worst < 1.0, "RGB to YCbCr within 1 level of JFIF (max error %.3f)", worst);
+}
+
+int main(void)
+{
+    printf("libimage literature conformance %s\n", jpeg_version());
+
+    for (int m = 0; m < NUM_METHODS; m++) {
+        test_forward_matches_matrix(&METHODS[m]);
+        test_figures_of_merit(&METHODS[m]);
+    }
+    test_jpeg_tables();
+    test_color_conversion();
+
+    if (g_failures) printf("%d conformance check(s) failed.\n", g_failures);
+    else printf("All conformance checks passed.\n");
+    return g_failures != 0;
+}

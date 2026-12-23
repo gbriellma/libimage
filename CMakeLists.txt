@@ -13,6 +13,7 @@ set(LIBIMAGE_SRCS
     "src/dct_loeffler.c"
     "src/dct_matrix.c"
     "src/frame.c"
+    "src/frame_v4.c"
     "src/jfif.c"
     "src/quantization.c"
     "src/utils.c"

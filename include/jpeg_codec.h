@@ -37,7 +37,8 @@ typedef enum {
     JPEG_ERROR_INVALID_SUBSAMPLING = -8,
     JPEG_ERROR_INVALID_QUALITY     = -9,
     JPEG_ERROR_WRITE_FAILED        = -10,  /* the output callback reported an error */
-    JPEG_ERROR_INCOMPLETE_IMAGE    = -11   /* stream closed before its last row */
+    JPEG_ERROR_INCOMPLETE_IMAGE    = -11,  /* stream closed before its last row */
+    JPEG_ERROR_CHECKSUM            = -12   /* frame v4 damaged in transit */
 } jpeg_error_t;
 
 /* ======================== DCT methods ======================== */
@@ -229,6 +230,55 @@ int32_t jpeg_frame_payload_decode(const uint8_t *payload, int32_t payload_len,
 jpeg_compressed_t *jpeg_frame_alloc_compressed(int32_t width, int32_t height,
                                                jpeg_subsampling_t subsampling,
                                                jpeg_colorspace_t colorspace);
+
+/* ======================== Self-describing frame (v4) ========================
+ *
+ * Carries everything the decoder needs, protected by CRC-32 (the one of zlib
+ * and Ethernet). Integers are big-endian:
+ *
+ *   offset  size
+ *        0     1  magic 0xA7
+ *        1     1  version 4
+ *        2     4  payload length
+ *        6     4  width
+ *       10     4  height
+ *       14     4  quality factor, IEEE 754 single precision
+ *       18     1  DCT method
+ *       19     1  color space
+ *       20     1  chroma subsampling
+ *       21     1  flags: JPEG_FLAG_SKIP_QUANTIZATION, JPEG_FLAG_LEGACY_DECODE
+ *       22     4  CRC-32 of bytes 0 to 21
+ *       26     n  payload, as in v3
+ *     26+n     4  CRC-32 of the payload
+ *
+ * The header has its own CRC so that a receiver can trust the length before
+ * the rest arrives. jpeg_frame_decode() does not accept this version.
+ */
+#define JPEG_FRAME_V4_HEADER_SIZE  26
+#define JPEG_FRAME_V4_OVERHEAD     (JPEG_FRAME_V4_HEADER_SIZE + 4)
+
+typedef struct {
+    int32_t width;
+    int32_t height;
+    float quality_factor;
+    jpeg_dct_method_t dct_method;
+    jpeg_colorspace_t colorspace;
+    jpeg_subsampling_t subsampling;
+    uint32_t flags;
+    size_t payload_size;
+    size_t frame_size;              /* header, payload and checksums */
+} jpeg_frame_info_t;
+
+/* Writes a frame. *length receives its size. */
+jpeg_error_t jpeg_frame_v4_encode(const jpeg_compressed_t *comp,
+                                  uint8_t *out, size_t capacity, size_t *length);
+
+/* Reads the header from its first JPEG_FRAME_V4_HEADER_SIZE bytes. */
+jpeg_error_t jpeg_frame_v4_info(const uint8_t *in, size_t length, jpeg_frame_info_t *info);
+
+/* Checks a frame, then allocates and fills the structure that
+ * jpeg_decompress() takes. Bytes after the frame are ignored. */
+jpeg_error_t jpeg_frame_v4_decode(const uint8_t *in, size_t length, jpeg_compressed_t **comp);
 
 /* ======================== COBS framing ========================
  *

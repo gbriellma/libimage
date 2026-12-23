@@ -52,6 +52,7 @@ const char* jpeg_error_string(jpeg_error_t error) {
         case JPEG_ERROR_INVALID_QUALITY:    return "Invalid quality factor";
         case JPEG_ERROR_WRITE_FAILED:       return "Write failed";
         case JPEG_ERROR_INCOMPLETE_IMAGE:   return "Incomplete image";
+        case JPEG_ERROR_CHECKSUM:           return "Checksum mismatch";
         default:                            return "Unknown error";
     }
 }

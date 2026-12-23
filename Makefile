@@ -20,6 +20,9 @@ TEST_SRC = $(SRC_DIR)/test_validation.c
 TEST_BIN = $(BIN_DIR)/test_validation
 LIT_SRC  = tests/test_literature.c
 LIT_BIN  = $(BIN_DIR)/test_literature
+JFIF_SRC = tests/test_jfif.c
+JFIF_BIN = $(BIN_DIR)/test_jfif
+INTEROP_BIN = $(BIN_DIR)/test_libjpeg
 ESP_SRC  = tests/test_no_psram.c
 ESP_BIN  = $(BIN_DIR)/test_no_psram
 HEADERS  = $(wildcard include/*.h $(SRC_DIR)/*.h)
@@ -55,12 +58,13 @@ $(BIN_DIR)/example: example/example.c $(LIBRARY)
 $(BIN_DIR)/process_images: example/process_images.c $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 
-test: $(TEST_BIN) $(LIT_BIN) $(ESP_BIN)
+test: $(TEST_BIN) $(LIT_BIN) $(JFIF_BIN) $(ESP_BIN)
 
 # Build and run every test; stops at the first failing suite.
 check: test
 	./$(TEST_BIN)
 	./$(LIT_BIN)
+	./$(JFIF_BIN)
 	./$(ESP_BIN)
 
 $(TEST_BIN): $(TEST_SRC) $(LIBRARY)
@@ -71,6 +75,17 @@ $(LIT_BIN): $(LIT_SRC) $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 	@echo "  Test compiled: $@"
 
+$(JFIF_BIN): $(JFIF_SRC) $(LIBRARY)
+	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	@echo "  Test compiled: $@"
+
+# Decodes the .jpg output with libjpeg, which must be installed.
+check-interop: $(INTEROP_BIN)
+	./$(INTEROP_BIN)
+
+$(INTEROP_BIN): tests/test_libjpeg.c $(LIBRARY)
+	$(CC) $(CFLAGS) $< $(LIBRARY) -ljpeg -lm -o $@
+
 # Compiles the library sources again, with the ESP code path enabled.
 $(ESP_BIN): $(ESP_SRC) $(LIB_SRCS) $(HEADERS) $(wildcard tests/esp_stub/*.h tests/esp_stub/freertos/*.h)
 	@mkdir -p $(BIN_DIR)
@@ -80,4 +95,4 @@ $(ESP_BIN): $(ESP_SRC) $(LIB_SRCS) $(HEADERS) $(wildcard tests/esp_stub/*.h test
 clean:
 	rm -rf $(BUILD_DIR) $(BIN_DIR)
 
-.PHONY: all clean test check shared examples
+.PHONY: all clean test check check-interop shared examples

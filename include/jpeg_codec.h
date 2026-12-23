@@ -17,6 +17,7 @@
 #ifndef JPEG_CODEC_H
 #define JPEG_CODEC_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define JPEG_VERSION_MAJOR 2
@@ -34,7 +35,9 @@ typedef enum {
     JPEG_ERROR_INVALID_FRAME      = -6,
     JPEG_ERROR_BUFFER_TOO_SMALL   = -7,
     JPEG_ERROR_INVALID_SUBSAMPLING = -8,
-    JPEG_ERROR_INVALID_QUALITY     = -9
+    JPEG_ERROR_INVALID_QUALITY     = -9,
+    JPEG_ERROR_WRITE_FAILED        = -10,  /* the output callback reported an error */
+    JPEG_ERROR_INCOMPLETE_IMAGE    = -11   /* stream closed before its last row */
 } jpeg_error_t;
 
 /* ======================== DCT methods ======================== */
@@ -143,6 +146,42 @@ jpeg_error_t jpeg_decompress_timed(jpeg_compressed_t *compressed, jpeg_image_t *
 
 const char* jpeg_version(void);
 const char* jpeg_error_string(jpeg_error_t error);
+
+/* ======================== Standard .jpg output ========================
+ *
+ * Baseline JPEG (ITU-T T.81) in a JFIF container, readable by any decoder.
+ * Every transform except JPEG_DCT_IDENTITY can be used. Quantization steps are
+ * limited to 255, the largest that a baseline file can store, and dimensions
+ * to 65535. JPEG_FLAG_SKIP_QUANTIZATION writes a file with all steps equal to 1.
+ */
+
+/* Receives the next bytes of the file. Returns 0, or nonzero to stop. */
+typedef int (*jpeg_write_fn)(void *context, const uint8_t *data, size_t length);
+
+/* Encodes a whole image. Nothing is allocated besides a context of about 4 KB. */
+jpeg_error_t jpeg_encode_jfif(const jpeg_image_t *image, const jpeg_params_t *params,
+                              jpeg_write_fn write, void *context);
+
+/* Same, into memory. *length receives the file size. If it is greater than
+ * capacity the result is JPEG_ERROR_BUFFER_TOO_SMALL and out is incomplete, so
+ * out = NULL with capacity = 0 measures the file. */
+jpeg_error_t jpeg_encode_jfif_buffer(const jpeg_image_t *image, const jpeg_params_t *params,
+                                     uint8_t *out, size_t capacity, size_t *length);
+
+/* Encodes an image that arrives in pieces, from top to bottom.
+ *
+ * write_rows accepts any number of rows; stride is the distance in bytes
+ * between them, or 0 when they are contiguous. Rows that do not complete a
+ * group of 8 (16 with 4:2:0) are copied to an internal buffer of that height.
+ * After an error, every call returns it. close always releases the stream. */
+typedef struct jpeg_stream jpeg_stream_t;
+
+jpeg_error_t jpeg_stream_open(int32_t width, int32_t height, jpeg_colorspace_t colorspace,
+                              const jpeg_params_t *params, jpeg_write_fn write, void *context,
+                              jpeg_stream_t **stream);
+jpeg_error_t jpeg_stream_write_rows(jpeg_stream_t *stream, const uint8_t *rows, size_t stride,
+                                    int32_t count);
+jpeg_error_t jpeg_stream_close(jpeg_stream_t *stream);
 
 /* ======================== Minimal frame transport ========================
  *

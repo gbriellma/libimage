@@ -46,6 +46,18 @@ static void codec_profile_idct_call(void (*idct_func)(const int32_t*, int32_t*),
                       t0, codec_time_us());
 }
 
+void (*codec_forward_dct(jpeg_dct_method_t method))(const int32_t *, int32_t *)
+{
+    switch (method) {
+        case JPEG_DCT_MATRIX:      return dct_matrix_2d;
+        case JPEG_DCT_RDCT:        return dct_rdct_2d;
+        case JPEG_DCT_SILVEIRA_J3: return dct_silveira_j3_2d;
+        case JPEG_DCT_SILVEIRA_J7: return dct_silveira_j7_2d;
+        case JPEG_DCT_IDENTITY:    return dct_identity_2d;
+        default:                   return dct_loeffler_2d;
+    }
+}
+
 jpeg_error_t jpeg_compress(const jpeg_image_t *image,
                            const jpeg_params_t *params,
                            jpeg_compressed_t **compressed)
@@ -147,15 +159,7 @@ jpeg_error_t jpeg_compress(const jpeg_image_t *image,
     }
 
 
-    void (*dct_func)(const int32_t*, int32_t*);
-    switch (params->dct_method) {
-        case JPEG_DCT_MATRIX:      dct_func = dct_matrix_2d;       break;
-        case JPEG_DCT_RDCT:        dct_func = dct_rdct_2d;         break;
-        case JPEG_DCT_SILVEIRA_J3: dct_func = dct_silveira_j3_2d;  break;
-        case JPEG_DCT_SILVEIRA_J7: dct_func = dct_silveira_j7_2d;  break;
-        case JPEG_DCT_IDENTITY:    dct_func = dct_identity_2d;     break;
-        default:                   dct_func = dct_loeffler_2d;     break;
-    }
+    void (*dct_func)(const int32_t*, int32_t*) = codec_forward_dct(params->dct_method);
 
     /* Process luma blocks */
     for (int32_t j = 0; j < by; j++) {

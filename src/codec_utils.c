@@ -50,6 +50,8 @@ const char* jpeg_error_string(jpeg_error_t error) {
         case JPEG_ERROR_BUFFER_TOO_SMALL:   return "Buffer too small";
         case JPEG_ERROR_INVALID_SUBSAMPLING:return "Invalid subsampling";
         case JPEG_ERROR_INVALID_QUALITY:    return "Invalid quality factor";
+        case JPEG_ERROR_WRITE_FAILED:       return "Write failed";
+        case JPEG_ERROR_INCOMPLETE_IMAGE:   return "Incomplete image";
         default:                            return "Unknown error";
     }
 }

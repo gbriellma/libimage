@@ -105,6 +105,9 @@ void idct_silveira_j7_legacy_2d(const int32_t *input, int32_t *output);
 void dct_identity_2d(const int32_t *input, int32_t *output);
 void idct_identity_2d(const int32_t *input, int32_t *output);
 
+/* Forward 2-D kernel of a valid method. */
+void (*codec_forward_dct(jpeg_dct_method_t method))(const int32_t *, int32_t *);
+
 /* ========== Quantization Functions ========== */
 /* Largest dequantized magnitude. 8-bit samples produce at most 2^15 (j=7 DC),
  * plus half a quantization step at k = 32: below 2^17. */
@@ -120,6 +123,13 @@ void scale_quant_table(const int32_t base_table[64], float k,
 
 void apply_approx_norm_correction(int32_t quant_table[64]);
 void apply_class_norm_correction(int32_t *quant_table, int j);
+
+/* Quantization by the exact step q * norm_i * norm_j, not rounded to an
+ * integer, so that the levels match the plain q that a .jpg file declares. */
+void quant_reciprocals(const int32_t quant_table[64], jpeg_dct_method_t method,
+                       uint32_t reciprocals[64]);
+void quantize_reciprocal(const int32_t dct_block[64], const uint32_t reciprocals[64],
+                         int32_t output[64]);
 
 /* ========== Color Space Conversion (ITU-R BT.601) ========== */
 void rgb_to_ycbcr(uint8_t r, uint8_t g, uint8_t b,

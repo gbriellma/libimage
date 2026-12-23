@@ -1,0 +1,227 @@
+/**
+ * @file test_jfif.c
+ * @brief Structure, streaming and error handling of the .jpg encoder.
+ *
+ * test_libjpeg.c checks the content with an independent decoder.
+ */
+
+#include "jpeg_codec.h"
+#include "internal.h"
+
+#include <stdio.h>
+
+static int g_failures = 0;
+
+#define CHECK(cond, ...)                         \
+    do {                                         \
+        int ok_ = (cond);                        \
+        printf("%s ", ok_ ? "[ok]" : "[FAIL]");  \
+        printf(__VA_ARGS__);                     \
+        printf("\n");                            \
+        if (!ok_) g_failures++;                  \
+    } while (0)
+
+static uint32_t g_seed = 2463534242u;
+static uint32_t next_random(void)
+{
+    g_seed ^= g_seed << 13;
+    g_seed ^= g_seed >> 17;
+    g_seed ^= g_seed << 5;
+    return g_seed;
+}
+
+/* Ramps with noise: exercises long zero runs and large levels alike. */
+static uint8_t *make_pixels(int32_t w, int32_t h, int channels)
+{
+    uint8_t *p = malloc((size_t)w * h * channels);
+    if (!p) abort();
+    for (int32_t y = 0; y < h; y++)
+        for (int32_t x = 0; x < w; x++)
+            for (int c = 0; c < channels; c++)
+                p[((size_t)y * w + x) * channels + c] =
+                    (uint8_t)(x * 3 + y * (c + 1) + (x > w / 2 ? next_random() % 64 : 0));
+    return p;
+}
+
+typedef struct {
+    uint8_t *data;
+    size_t length, capacity;
+    int calls_left;             /* -1: never fails */
+} sink_t;
+
+static int sink_write(void *context, const uint8_t *data, size_t length)
+{
+    sink_t *s = context;
+    if (s->calls_left == 0) return -1;
+    if (s->calls_left > 0) s->calls_left--;
+    if (s->length + length > s->capacity) return -1;
+    memcpy(s->data + s->length, data, length);
+    s->length += length;
+    return 0;
+}
+
+static uint32_t u16(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
+
+/* Walks the marker segments up to SOS, then checks the entropy-coded bytes. */
+static int valid_structure(const uint8_t *d, size_t n, uint32_t w, uint32_t h, int components)
+{
+    size_t i = 2;
+    int dqt = 0, dht = 0, sof = 0;
+    if (n < 4 || u16(d) != 0xFFD8 || u16(d + n - 2) != 0xFFD9) return 0;
+    if (u16(d + 2) != 0xFFE0 || memcmp(d + 6, "JFIF", 5) != 0) return 0;
+    for (;;) {
+        uint32_t marker = u16(d + i), length = u16(d + i + 2);
+        const uint8_t *body = d + i + 4;
+        if (marker == 0xFFDB) dqt++;
+        if (marker == 0xFFC4) dht++;
+        if (marker == 0xFFC0)
+            sof = body[0] == 8 && u16(body + 1) == h && u16(body + 3) == w && body[5] == components;
+        i += 2 + length;
+        if (i + 2 >= n) return 0;
+        if (marker == 0xFFDA) break;
+    }
+    for (; i < n - 2; i++)
+        if (d[i] == 0xFF && d[++i] != 0x00) return 0;
+    return sof && dqt == (components == 1 ? 1 : 2) && dht == 2 * dqt;
+}
+
+static void test_streaming(void)
+{
+    static const int32_t SIZES[][2] = {{1, 1}, {8, 8}, {17, 9}, {33, 47}, {64, 48}};
+    int structure = 1, chunks = 1, strides = 1, measured = 1, total = 0;
+
+    for (int m = 0; m < JPEG_DCT_IDENTITY; m++)
+    for (int ss = 0; ss < 3; ss++)
+    for (int gray = 0; gray < 2; gray++)
+    for (size_t z = 0; z < sizeof(SIZES) / sizeof(SIZES[0]); z++) {
+        int32_t w = SIZES[z][0], h = SIZES[z][1];
+        int channels = gray ? 1 : 3;
+        size_t row = (size_t)w * channels, padded = row + 5, capacity = 65536, length = 0, needed = 0;
+        uint8_t *pixels = make_pixels(w, h, channels);
+        uint8_t *loose = malloc(padded * h), *a = malloc(capacity), *b = malloc(capacity);
+        jpeg_image_t image = {w, h, gray ? JPEG_COLORSPACE_GRAYSCALE : JPEG_COLORSPACE_RGB, pixels};
+        jpeg_params_t params = {0.3f, (jpeg_dct_method_t)m, (jpeg_subsampling_t)ss, 0};
+        if (!loose || !a || !b) abort();
+        for (int32_t y = 0; y < h; y++) memcpy(loose + padded * y, pixels + row * y, row);
+
+        total++;
+        structure &= jpeg_encode_jfif_buffer(&image, &params, a, capacity, &length) == JPEG_SUCCESS &&
+                     valid_structure(a, length, (uint32_t)w, (uint32_t)h, channels);
+        measured &= jpeg_encode_jfif_buffer(&image, &params, NULL, 0, &needed) ==
+                        JPEG_ERROR_BUFFER_TOO_SMALL && needed == length;
+        measured &= jpeg_encode_jfif_buffer(&image, &params, b, length, &needed) == JPEG_SUCCESS;
+        measured &= jpeg_encode_jfif_buffer(&image, &params, b, length - 1, &needed) ==
+                        JPEG_ERROR_BUFFER_TOO_SMALL && needed == length;
+
+        for (int with_stride = 0; with_stride < 2; with_stride++) {
+            sink_t sink = {b, 0, capacity, -1};
+            jpeg_stream_t *s = NULL;
+            int ok = jpeg_stream_open(w, h, image.colorspace, &params, sink_write, &sink, &s) == JPEG_SUCCESS;
+            for (int32_t y = 0; ok && y < h;) {
+                int32_t count = 1 + (int32_t)(next_random() % 20);
+                if (count > h - y) count = h - y;
+                ok = jpeg_stream_write_rows(s, with_stride ? loose + padded * y : pixels + row * y,
+                                            with_stride ? padded : 0, count) == JPEG_SUCCESS;
+                y += count;
+            }
+            ok &= jpeg_stream_close(s) == JPEG_SUCCESS;
+            ok &= sink.length == length && memcmp(a, b, length) == 0;
+            if (with_stride) strides &= ok; else chunks &= ok;
+        }
+        free(pixels); free(loose); free(a); free(b);
+    }
+    CHECK(structure, "marker structure and byte stuffing in %d files", total);
+    CHECK(measured, "buffer output reports the size it needs");
+    CHECK(chunks, "rows in random pieces give the same file");
+    CHECK(strides, "padded rows give the same file");
+}
+
+static void test_errors(void)
+{
+    uint8_t *pixels = make_pixels(64, 64, 3), *out = malloc(65536);
+    jpeg_image_t image = {64, 64, JPEG_COLORSPACE_RGB, pixels};
+    jpeg_params_t params = {0.1f, JPEG_DCT_LOEFFLER, JPEG_SUBSAMP_420, 0}, bad;
+    sink_t sink = {out, 0, 65536, -1};
+    jpeg_stream_t *s = NULL;
+    size_t length;
+    int all = 1, writes;
+
+    if (!out) abort();
+    for (int32_t i = 0; i < 4; i++) {
+        static const int32_t BAD[4][2] = {{0, 8}, {8, -1}, {65536, 8}, {8, 65536}};
+        all &= jpeg_stream_open(BAD[i][0], BAD[i][1], JPEG_COLORSPACE_RGB, &params, sink_write,
+                                &sink, &s) == JPEG_ERROR_INVALID_DIMENSIONS && s == NULL;
+    }
+    CHECK(all, "rejects dimensions that a .jpg cannot store");
+    bad = params; bad.dct_method = JPEG_DCT_IDENTITY;
+    CHECK(jpeg_encode_jfif(&image, &bad, sink_write, &sink) == JPEG_ERROR_INVALID_METHOD,
+          "rejects the identity transform");
+    bad = params; bad.quality_factor = 0.0f;
+    CHECK(jpeg_encode_jfif(&image, &bad, sink_write, &sink) == JPEG_ERROR_INVALID_QUALITY,
+          "rejects an invalid quality factor");
+    CHECK(jpeg_encode_jfif(&image, &params, NULL, NULL) == JPEG_ERROR_NULL_POINTER &&
+          jpeg_encode_jfif_buffer(&image, &params, NULL, 1, &length) == JPEG_ERROR_NULL_POINTER,
+          "rejects null outputs");
+
+    CHECK(jpeg_stream_open(64, 64, JPEG_COLORSPACE_RGB, &params, sink_write, &sink, &s) == JPEG_SUCCESS &&
+          jpeg_stream_write_rows(s, pixels, 0, 65) == JPEG_ERROR_INVALID_DIMENSIONS &&
+          jpeg_stream_write_rows(s, pixels, 191, 1) == JPEG_ERROR_INVALID_DIMENSIONS &&
+          jpeg_stream_write_rows(s, pixels, 0, 63) == JPEG_SUCCESS &&
+          jpeg_stream_close(s) == JPEG_ERROR_INCOMPLETE_IMAGE,
+          "reports extra rows, a short stride and missing rows");
+
+    /* Fail at every possible write in turn. */
+    sink.length = 0;
+    all = jpeg_encode_jfif(&image, &params, sink_write, &sink) == JPEG_SUCCESS;
+    writes = (int)((sink.length + 511) / 512);
+    for (int i = 0; i < writes; i++) {
+        sink_t failing = {out, 0, 65536, i};
+        all &= jpeg_encode_jfif(&image, &params, sink_write, &failing) == JPEG_ERROR_WRITE_FAILED;
+    }
+    CHECK(all && writes > 3, "reports a failure in any of %d writes", writes);
+    free(pixels); free(out);
+}
+
+static void test_quantization(void)
+{
+    static const int STEPS[] = {1, 2, 3, 6, 7, 16, 99, 121, 254, 255};
+    int32_t table[64], block[64], expected[64], got[64];
+    uint32_t reciprocals[64];
+    int same = 1, exact = 1;
+
+    for (size_t q = 0; q < sizeof(STEPS) / sizeof(STEPS[0]); q++) {
+        for (int i = 0; i < 64; i++) table[i] = STEPS[q];
+        for (int m = 0; m < JPEG_DCT_IDENTITY; m++) {
+            static const double NORM2[5][8] = {
+                {1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1},
+                {8, 6, 4, 6, 8, 6, 4, 6}, {8, 4, 4, 4, 8, 4, 4, 4},
+                {32, 18, 16, 18, 32, 18, 16, 18}
+            };
+            quant_reciprocals(table, (jpeg_dct_method_t)m, reciprocals);
+            for (int32_t v = -32768; v <= 32768; v += 64) {
+                for (int i = 0; i < 64; i++) block[i] = v + i;
+                quantize_reciprocal(block, reciprocals, got);
+                if (m <= JPEG_DCT_MATRIX) {
+                    quantize(block, table, expected);
+                    same &= memcmp(expected, got, sizeof(got)) == 0;
+                }
+                for (int i = 0; i < 64; i++) {
+                    double level = block[i] / (STEPS[q] * sqrt(NORM2[m][i / 8] * NORM2[m][i % 8]));
+                    exact &= fabs(got[i] - level) <= 0.5 + fabs(level) * 4e-4;
+                }
+            }
+        }
+    }
+    CHECK(same, "reciprocal quantization equals division for integer steps");
+    CHECK(exact, "approximate transforms quantize by the step in the file");
+}
+
+int main(void)
+{
+    printf("libimage .jpg encoder tests %s\n", jpeg_version());
+    test_streaming();
+    test_errors();
+    test_quantization();
+    printf(g_failures ? "%d .jpg test(s) failed.\n" : "All .jpg tests passed.\n", g_failures);
+    return g_failures != 0;
+}

@@ -137,6 +137,38 @@ void apply_class_norm_correction(int32_t *quant_table, int j)
     }
 }
 
+#define RECIPROCAL_BITS 31
+
+/* 2^31 / (q * norm_i * norm_j), rounded up. |coefficient| <= 2^15 keeps the
+ * excess far below the distance to the next rounding threshold, so an integer
+ * step gives exactly the result of quantize(). */
+void quant_reciprocals(const int32_t quant_table[64], jpeg_dct_method_t method,
+                       uint32_t reciprocals[64])
+{
+    static const int32_t ORTHONORMAL_1024[8] = {1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024};
+    const int32_t *norm = ORTHONORMAL_1024;
+    if (method == JPEG_DCT_RDCT) norm = APPROX_NORM_1024;
+    if (method == JPEG_DCT_SILVEIRA_J3) norm = CLASS_NORM_1024[3];
+    if (method == JPEG_DCT_SILVEIRA_J7) norm = CLASS_NORM_1024[7];
+
+    for (int i = 0; i < 64; i++) {
+        uint64_t step = (uint64_t)quant_table[i] * (uint32_t)norm[i / 8] * (uint32_t)norm[i % 8];
+        reciprocals[i] = (uint32_t)(((1ull << (RECIPROCAL_BITS + 20)) + step - 1) / step);
+    }
+}
+
+void quantize_reciprocal(const int32_t dct_block[64], const uint32_t reciprocals[64],
+                         int32_t output[64])
+{
+    for (int i = 0; i < 64; i++) {
+        int32_t value = dct_block[i];
+        uint32_t magnitude = value < 0 ? 0u - (uint32_t)value : (uint32_t)value;
+        int32_t level = (int32_t)(((uint64_t)magnitude * reciprocals[i] +
+                                   (1ull << (RECIPROCAL_BITS - 1))) >> RECIPROCAL_BITS);
+        output[i] = value < 0 ? -level : level;
+    }
+}
+
 void legacy_quant_table(const int32_t base[64], float k, jpeg_dct_method_t method,
                         int32_t output[64])
 {

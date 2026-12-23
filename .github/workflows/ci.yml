@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (${{ matrix.cc }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    env:
+      FLAGS: -Wall -Wextra -Werror -O2 -Iinclude -std=c11
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y libjpeg-dev
+      - run: make -j4 CC=${{ matrix.cc }} CFLAGS="$FLAGS" all test examples
+      - run: make CC=${{ matrix.cc }} CFLAGS="$FLAGS" check
+      - name: Decode the .jpg files with libjpeg
+        run: make CC=${{ matrix.cc }} CFLAGS="$FLAGS" check-interop
+      - run: ./bin/example
+
+  sanitizers:
+    name: AddressSanitizer and UBSan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FLAGS: -Wall -Wextra -g -O1 -Iinclude -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y libjpeg-dev
+      - run: make -j4 CFLAGS="$FLAGS" all test
+      - run: make CFLAGS="$FLAGS" check check-interop
+
+  fuzz:
+    name: Fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - run: make fuzz FUZZ_SECONDS=60
+      - run: make fuzz-clang FUZZ_SECONDS=180
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: crashing-input
+          path: bin/crash-*
+          if-no-files-found: ignore
+
+  python:
+    name: Python
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install numpy pillow
+      - run: make shared
+      - run: python tests/test_python.py
+
+  esp-idf:
+    name: ESP-IDF (${{ matrix.target }}, ${{ matrix.build }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: espressif/idf:release-v5.5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: esp32, build: full, defaults: sdkconfig.defaults}
+          - {target: esp32s3, build: full, defaults: sdkconfig.defaults}
+          - {target: esp32, build: reduced, defaults: sdkconfig.defaults;sdkconfig.reduced}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: libimage      # ESP-IDF names a component after its folder
+      - name: Build the benchmark
+        shell: bash
+        working-directory: libimage/test_apps/esp32_bench
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py -DIDF_TARGET=${{ matrix.target }} -DSDKCONFIG_DEFAULTS="${{ matrix.defaults }}" build
+          idf.py size-components | grep -E 'Archive|liblibimage'

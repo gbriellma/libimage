@@ -1,7 +1,7 @@
 /**
  * @file jpeg_codec.h
  * @brief Canonical JPEG-like codec API
- * @version 2.1.0
+ * @version 2.2.0
  *
  * Arithmetic regime:
  *  - public samples, coefficients, quantization, RLE and approximate DCTs use int32
@@ -21,7 +21,7 @@
 #include <stdint.h>
 
 #define JPEG_VERSION_MAJOR 2
-#define JPEG_VERSION_MINOR 1
+#define JPEG_VERSION_MINOR 2
 #define JPEG_VERSION_PATCH 0
 
 /* ======================== Error codes ======================== */

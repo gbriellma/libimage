@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define JPEG_VERSION_MAJOR 2
-#define JPEG_VERSION_MINOR 0
+#define JPEG_VERSION_MINOR 1
 #define JPEG_VERSION_PATCH 0
 
 /* ======================== Error codes ======================== */
@@ -125,6 +125,9 @@ jpeg_error_t jpeg_compress(const jpeg_image_t *image,
 jpeg_error_t jpeg_decompress(jpeg_compressed_t *compressed,
                              jpeg_image_t **image);
 
+/* Decodes into image->data, which the caller owns and must have room for
+ * width * height * (3 for RGB, 1 for grayscale) bytes of the compressed image.
+ * The other fields of image are overwritten; its size is not checked. */
 jpeg_error_t jpeg_decompress_into(jpeg_compressed_t *compressed,
                                   jpeg_image_t *image);
 
@@ -143,11 +146,13 @@ const char* jpeg_error_string(jpeg_error_t error);
 
 /* ======================== Minimal frame transport ========================
  *
- * Experimental transport frame v2:
- *   [0xA7][version=2][len_be32][payload...]
+ * Transport frame v3:
+ *   [0xA7][version=3][len_be32][payload...]
  *
- * The decoder also accepts legacy v1 frames:
- *   [0xA5][len_be16][payload...]
+ * The decoder also accepts the older formats and then sets
+ * JPEG_FLAG_LEGACY_DECODE, which selects their quantization tables and rounding:
+ *   v2: [0xA7][version=2][len_be32][payload...]
+ *   v1: [0xA5][len_be16][payload...]
  *
  * The payload is the concatenation:
  *   [Y_RLE...][Cb_RLE...][Cr_RLE...]

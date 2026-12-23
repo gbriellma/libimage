@@ -11,7 +11,8 @@
  *
  * Size per block: min 5 bytes (all ACs zero), max 191 bytes (no zeros)
  *
- * Reference: ITU-T T.81 sections F.1.2.2 (zigzag) and F.1.2.3 (RLE)
+ * The scan order is that of ITU-T T.81 Figure A.6. The run-length symbols are
+ * specific to this library: T.81 F.1.2 codes DC differences and Huffman symbols.
  */
 
 #include "../include/internal.h"

@@ -1,15 +1,15 @@
 /* dct_loeffler.c -- Loeffler 1989 DCT (float, single-precision)
  *
- * Exact trig constants replace the Q13 integer approximations.
- * All butterfly arithmetic runs in float; outputs are rounded to int32_t
- * via roundf(). The public interface (int32_t in/out) is unchanged.
+ * C. Loeffler, A. Ligtenberg, G. S. Moschytz, "Practical fast 1-D DCT
+ * algorithms with 11 multiplications", ICASSP 1989.
  *
- * Forward normalization matches the orthonormal DCT-II:
- *   X[0] = sum(x) / (2*sqrt(2))          factor INV_2SQRT2
- *   X[2] = (C6*e2 + S6*e3) / 2           factor 0.5
- *   X[1..7 odd] = butterfly / (2*sqrt(2)) factor INV_2SQRT2
+ * Forward and inverse follow the published flow graph: 11 multiplications and
+ * 29 additions per 1-D transform. The graph computes sqrt(8) times the
+ * orthonormal DCT-II, so its transpose is the inverse with the same gain. A
+ * 2-D transform removes the resulting factor of 8 once, exactly.
  *
- * Inverse: the structure mirrors the forward, divided by 8 at output.
+ * The arithmetic is single-precision; results are rounded to int32_t with
+ * roundf(). The public interface (int32_t in/out) is unchanged.
  */
 
 #include <math.h>
@@ -22,10 +22,11 @@ static const float S3F = 0.5555702330f;   /* sin(3*pi/16) */
 static const float C6F = 0.3826834324f;   /* cos(6*pi/16) */
 static const float S6F = 0.9238795325f;   /* sin(6*pi/16) */
 static const float SQRT2F     = 1.4142135624f;
-static const float LOEFFLER_SCALE_1D = 0.3535533906f;  /* 1/(2*sqrt(2)) */
+static const float LOEFFLER_SCALE_1D = 0.3535533906f;  /* 1/sqrt(8) */
+static const float LOEFFLER_SCALE_2D = 0.125f;
 
-/* -- Forward 1D DCT with stride ---------------------------------------- */
-/* Three products for (c*x+s*y, c*y-s*x). */
+/* Plane rotation with three multiplications and three additions:
+ * u = c*x + s*y, v = c*y - s*x. */
 static inline void rotate(float x, float y, float c, float s_minus_c,
                           float s_plus_c, float *u, float *v)
 {
@@ -46,18 +47,47 @@ static void forward(const float *src, float *dst)
     rotate(s16-s25, s07-s34, SQRT2F*C6F, SQRT2F*(S6F-C6F),
            SQRT2F*(S6F+C6F), &dst[2], &dst[6]);
 
-    float a, b, c, minus_d;
-    rotate(d07+d34, d07-d34, C3F, S3F-C3F, S3F+C3F, &a, &b);
-    rotate(d16+d25, d16-d25, C1F, S1F-C1F, S1F+C1F, &c, &minus_d);
-    dst[1] = a + c;
-    dst[7] = b - minus_d;
-    float ac = a - c, bd = b + minus_d;
-    dst[3] = (ac + bd) * 0.7071067812f;
-    dst[5] = (ac - bd) * 0.7071067812f;
+    float a4, a5, a6, a7;
+    rotate(d34, d07, C3F, S3F-C3F, S3F+C3F, &a4, &a7);
+    rotate(d25, d16, C1F, S1F-C1F, S1F+C1F, &a5, &a6);
+    float b4 = a4 + a6, b6 = a4 - a6;
+    float b7 = a7 + a5, b5 = a7 - a5;
+    dst[1] = b7 + b4;
+    dst[7] = b7 - b4;
+    dst[3] = b5 * SQRT2F;
+    dst[5] = b6 * SQRT2F;
 }
 
-/* -- Inverse 1D DCT with stride ---------------------------------------- */
+/* Transpose of forward(): every branch is walked backwards. */
 static void inverse(const float *src, float *dst)
+{
+    float e0 = src[0] + src[4], e1 = src[0] - src[4];
+    float e2, e3;
+    rotate(src[6], src[2], SQRT2F*C6F, SQRT2F*(S6F-C6F), SQRT2F*(S6F+C6F), &e3, &e2);
+    float s07 = e0 + e3, s34 = e0 - e3;
+    float s16 = e1 + e2, s25 = e1 - e2;
+
+    float b7 = src[1] + src[7], b4 = src[1] - src[7];
+    float b5 = src[3] * SQRT2F, b6 = src[5] * SQRT2F;
+    float a4 = b4 + b6, a6 = b4 - b6;
+    float a7 = b7 + b5, a5 = b7 - b5;
+    float d07, d16, d25, d34;
+    rotate(a7, a4, C3F, S3F-C3F, S3F+C3F, &d07, &d34);
+    rotate(a6, a5, C1F, S1F-C1F, S1F+C1F, &d16, &d25);
+
+    dst[0] = s07 + d07;
+    dst[7] = s07 - d07;
+    dst[1] = s16 + d16;
+    dst[6] = s16 - d16;
+    dst[2] = s25 + d25;
+    dst[5] = s25 - d25;
+    dst[3] = s34 + d34;
+    dst[4] = s34 - d34;
+}
+
+/* Inverse used by frames v1 and v2. Kept verbatim, orthonormal gain included,
+ * because rounding ties depend on the order of the float operations. */
+static void inverse_v2(const float *src, float *dst)
 {
     float z0=src[0]*2.0f, z1=src[1]*2.0f, z2=src[2]*2.0f, z3=src[3]*2.0f;
     float z4=src[4]*2.0f, z5=src[5]*2.0f, z6=src[6]*2.0f, z7=src[7]*2.0f;
@@ -90,7 +120,6 @@ static void inverse(const float *src, float *dst)
     dst[4] = (s34_4 - d34_4) / 8.0f;
 }
 
-
 void dct_loeffler_1d(const int32_t *in, int32_t *out)
 {
     transform_float_1d(in, out, forward, LOEFFLER_SCALE_1D);
@@ -98,20 +127,20 @@ void dct_loeffler_1d(const int32_t *in, int32_t *out)
 
 void idct_loeffler_1d(const int32_t *in, int32_t *out)
 {
-    transform_float_1d(in, out, inverse, 1.0f);
+    transform_float_1d(in, out, inverse, LOEFFLER_SCALE_1D);
 }
 
 void dct_loeffler_2d(const int32_t *in, int32_t *out)
 {
-    transform_float_2d(in, out, forward, 0.125f, 0, 0);
+    transform_float_2d(in, out, forward, LOEFFLER_SCALE_2D, 0);
 }
 
 void idct_loeffler_2d(const int32_t *in, int32_t *out)
 {
-    transform_float_2d(in, out, inverse, 1.0f, 1, 0);
+    transform_float_2d(in, out, inverse, LOEFFLER_SCALE_2D, 1);
 }
 
 void idct_loeffler_legacy_2d(const int32_t *in, int32_t *out)
 {
-    transform_float_2d(in, out, inverse, 1.0f, 1, 1);
+    inverse_float_legacy_2d(in, out, inverse_v2);
 }

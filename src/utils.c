@@ -25,21 +25,33 @@
 #define CRG (-107)
 #define CRB (-21)
 
+/* Partial blocks are completed by replicating the last column and line, as
+ * ITU-T T.81 section A.2.4 recommends: a constant border would add an
+ * artificial edge, and therefore high frequencies, to the block. */
+static inline int32_t clamp_index(int32_t i, int32_t size)
+{
+    return i < size ? i : size - 1;
+}
+
+/* Byte offsets of n consecutive columns, so that the clamp runs once per block. */
+static inline void clamped_columns(int32_t x0, int32_t width, int channels, int n,
+                                   size_t offsets[])
+{
+    for (int i = 0; i < n; i++)
+        offsets[i] = (size_t)clamp_index(x0 + i, width) * (size_t)channels;
+}
+
 void extract_luma_block_rgb(const uint8_t *rgb, int32_t width, int32_t height,
                             int32_t bx, int32_t by, int32_t block[64])
 {
-    int32_t x0 = bx * 8, y0 = by * 8;
+    size_t col[8];
+    clamped_columns(bx * 8, width, 3, 8, col);
     for (int r = 0; r < 8; r++) {
-        int32_t y = y0 + r;
+        const uint8_t *row = rgb + (size_t)clamp_index(by * 8 + r, height) * width * 3;
         for (int c = 0; c < 8; c++) {
-            int32_t x = x0 + c;
-            if (x < width && y < height) {
-                const uint8_t *px = &rgb[(y * width + x) * 3];
-                block[r * 8 + c] = ((YR * (int32_t)px[0] + YG * (int32_t)px[1] +
-                                     YB * (int32_t)px[2] + 128) >> 8) - 128;
-            } else {
-                block[r * 8 + c] = 0;
-            }
+            const uint8_t *px = row + col[c];
+            block[r * 8 + c] = ((YR * (int32_t)px[0] + YG * (int32_t)px[1] +
+                                 YB * (int32_t)px[2] + 128) >> 8) - 128;
         }
     }
 }
@@ -47,15 +59,40 @@ void extract_luma_block_rgb(const uint8_t *rgb, int32_t width, int32_t height,
 void extract_luma_block_gray(const uint8_t *gray, int32_t width, int32_t height,
                              int32_t bx, int32_t by, int32_t block[64])
 {
-    int32_t x0 = bx * 8, y0 = by * 8;
+    size_t col[8];
+    clamped_columns(bx * 8, width, 1, 8, col);
     for (int r = 0; r < 8; r++) {
-        int32_t y = y0 + r;
+        const uint8_t *row = gray + (size_t)clamp_index(by * 8 + r, height) * width;
+        for (int c = 0; c < 8; c++)
+            block[r * 8 + c] = (int32_t)row[col[c]] - 128;
+    }
+}
+
+/* Each chroma sample is the average of a step_x by step_y pixel area. */
+static inline void extract_chroma_blocks(const uint8_t *rgb, int32_t width, int32_t height,
+                                         int32_t mcx, int32_t mcy, int step_x, int step_y,
+                                         int32_t cb_block[64], int32_t cr_block[64])
+{
+    size_t col[16];
+    clamped_columns(mcx * 8 * step_x, width, 3, 8 * step_x, col);
+
+    for (int r = 0; r < 8; r++) {
+        int32_t cb_sum[8] = {0}, cr_sum[8] = {0};
+
+        for (int dy = 0; dy < step_y; dy++) {
+            const uint8_t *row = rgb +
+                (size_t)clamp_index((mcy * 8 + r) * step_y + dy, height) * width * 3;
+            for (int i = 0; i < 8 * step_x; i++) {
+                const uint8_t *px = row + col[i];
+                int32_t rv = px[0], gv = px[1], bv = px[2];
+                cb_sum[i / step_x] += clamp_chroma((CBR * rv + CBG * gv + CBB * bv + 128) >> 8);
+                cr_sum[i / step_x] += clamp_chroma((CRR * rv + CRG * gv + CRB * bv + 128) >> 8);
+            }
+        }
+
         for (int c = 0; c < 8; c++) {
-            int32_t x = x0 + c;
-            if (x < width && y < height)
-                block[r * 8 + c] = (int32_t)gray[y * width + x] - 128;
-            else
-                block[r * 8 + c] = 0;
+            cb_block[r * 8 + c] = codec_div_round_symm(cb_sum[c], step_x * step_y);
+            cr_block[r * 8 + c] = codec_div_round_symm(cr_sum[c], step_x * step_y);
         }
     }
 }
@@ -64,96 +101,21 @@ void extract_chroma_blocks_444(const uint8_t *rgb, int32_t width, int32_t height
                                int32_t bx, int32_t by,
                                int32_t cb_block[64], int32_t cr_block[64])
 {
-    int32_t x0 = bx * 8, y0 = by * 8;
-    for (int r = 0; r < 8; r++) {
-        int32_t y = y0 + r;
-        for (int c = 0; c < 8; c++) {
-            int32_t x = x0 + c;
-            if (x < width && y < height) {
-                const uint8_t *px = &rgb[(y * width + x) * 3];
-                int32_t rv = px[0], gv = px[1], bv = px[2];
-                cb_block[r * 8 + c] = ((CBR * rv + CBG * gv + CBB * bv + 128) >> 8);
-                cr_block[r * 8 + c] = ((CRR * rv + CRG * gv + CRB * bv + 128) >> 8);
-            } else {
-                cb_block[r * 8 + c] = 0;
-                cr_block[r * 8 + c] = 0;
-            }
-        }
-    }
+    extract_chroma_blocks(rgb, width, height, bx, by, 1, 1, cb_block, cr_block);
 }
 
-/* 4:2:0: average a 16x16 area into one 8x8 chroma block.
- * Each output pixel = average of 2x2 input pixels. */
 void extract_chroma_blocks_420(const uint8_t *rgb, int32_t width, int32_t height,
                                int32_t mcx, int32_t mcy,
                                int32_t cb_block[64], int32_t cr_block[64])
 {
-    int32_t x0 = mcx * 16, y0 = mcy * 16;
-
-    for (int r = 0; r < 8; r++) {
-        for (int c = 0; c < 8; c++) {
-            int32_t cb_sum = 0, cr_sum = 0;
-            int count = 0;
-
-            for (int dy = 0; dy < 2; dy++) {
-                for (int dx = 0; dx < 2; dx++) {
-                    int32_t px = x0 + c * 2 + dx;
-                    int32_t py = y0 + r * 2 + dy;
-                    if (px < width && py < height) {
-                        const uint8_t *p = &rgb[(py * width + px) * 3];
-                        int32_t rv = p[0], gv = p[1], bv = p[2];
-                        cb_sum += ((CBR * rv + CBG * gv + CBB * bv + 128) >> 8);
-                        cr_sum += ((CRR * rv + CRG * gv + CRB * bv + 128) >> 8);
-                        count++;
-                    }
-                }
-            }
-
-            if (count > 0) {
-                cb_block[r * 8 + c] = codec_div_round_symm(cb_sum, count);
-                cr_block[r * 8 + c] = codec_div_round_symm(cr_sum, count);
-            } else {
-                cb_block[r * 8 + c] = 0;
-                cr_block[r * 8 + c] = 0;
-            }
-        }
-    }
+    extract_chroma_blocks(rgb, width, height, mcx, mcy, 2, 2, cb_block, cr_block);
 }
 
-/* 4:2:2: average a 16x8 area horizontally into one 8x8 chroma block.
- * Each output pixel = average of 2x1 input pixels. */
 void extract_chroma_blocks_422(const uint8_t *rgb, int32_t width, int32_t height,
                                int32_t mcx, int32_t mcy,
                                int32_t cb_block[64], int32_t cr_block[64])
 {
-    int32_t x0 = mcx * 16, y0 = mcy * 8;
-
-    for (int r = 0; r < 8; r++) {
-        int32_t py = y0 + r;
-        for (int c = 0; c < 8; c++) {
-            int32_t cb_sum = 0, cr_sum = 0;
-            int count = 0;
-
-            for (int dx = 0; dx < 2; dx++) {
-                int32_t px = x0 + c * 2 + dx;
-                if (px < width && py < height) {
-                    const uint8_t *p = &rgb[(py * width + px) * 3];
-                    int32_t rv = p[0], gv = p[1], bv = p[2];
-                    cb_sum += ((CBR * rv + CBG * gv + CBB * bv + 128) >> 8);
-                    cr_sum += ((CRR * rv + CRG * gv + CRB * bv + 128) >> 8);
-                    count++;
-                }
-            }
-
-            if (count > 0) {
-                cb_block[r * 8 + c] = codec_div_round_symm(cb_sum, count);
-                cr_block[r * 8 + c] = codec_div_round_symm(cr_sum, count);
-            } else {
-                cb_block[r * 8 + c] = 0;
-                cr_block[r * 8 + c] = 0;
-            }
-        }
-    }
+    extract_chroma_blocks(rgb, width, height, mcx, mcy, 2, 1, cb_block, cr_block);
 }
 
 /* ================================================================

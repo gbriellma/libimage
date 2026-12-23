@@ -203,7 +203,7 @@ void example_method_comparison(void) {
         const char *mults;
         if (methods[i] == JPEG_DCT_LOEFFLER) mults = "11";
         else if (methods[i] == JPEG_DCT_MATRIX) mults = "64";
-        else if (methods[i] == JPEG_DCT_SILVEIRA_J7) mults = "0 + shifts";
+        else if (methods[i] == JPEG_DCT_SILVEIRA_J7) mults = "0 + doublings";
         else mults = "0";
         
         printf("%-12s | %12.2f | %15s\n", method_names[i], psnr, mults);
@@ -230,9 +230,11 @@ void example_error_handling(void) {
     
     /* Test 2: Invalid dimensions */
     jpeg_image_t invalid_img;
+    uint8_t pixel[3] = {0};
     invalid_img.width = -1;
     invalid_img.height = 0;
-    invalid_img.data = NULL;
+    invalid_img.colorspace = JPEG_COLORSPACE_RGB;
+    invalid_img.data = pixel;
     
     jpeg_params_t params;
     params.quality_factor = 2.0;

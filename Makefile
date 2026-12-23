@@ -18,15 +18,18 @@ PIC_OBJS = $(patsubst $(SRC_DIR)/%.c,$(PIC_DIR)/%.o,$(LIB_SRCS))
 
 TEST_SRC = $(SRC_DIR)/test_validation.c
 TEST_BIN = $(BIN_DIR)/test_validation
+LIT_SRC  = tests/test_literature.c
+LIT_BIN  = $(BIN_DIR)/test_literature
+HEADERS  = $(wildcard include/*.h $(SRC_DIR)/*.h)
 
 # -- Build rules --------------------------------------------------------
 all: $(LIBRARY) $(SHARED_LIB)
 
-$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c $(HEADERS)
 	@mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(PIC_DIR)/%.o: $(SRC_DIR)/%.c
+$(PIC_DIR)/%.o: $(SRC_DIR)/%.c $(HEADERS)
 	@mkdir -p $(PIC_DIR)
 	$(CC) $(CFLAGS) -fPIC -c $< -o $@
 
@@ -50,13 +53,22 @@ $(BIN_DIR)/example: example/example.c $(LIBRARY)
 $(BIN_DIR)/process_images: example/process_images.c $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 
-test: $(TEST_BIN)
+test: $(TEST_BIN) $(LIT_BIN)
+
+# Build and run every test; stops at the first failing suite.
+check: test
+	./$(TEST_BIN)
+	./$(LIT_BIN)
 
 $(TEST_BIN): $(TEST_SRC) $(LIBRARY)
+	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	@echo "  Test compiled: $@"
+
+$(LIT_BIN): $(LIT_SRC) $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 	@echo "  Test compiled: $@"
 
 clean:
 	rm -rf $(BUILD_DIR) $(BIN_DIR)
 
-.PHONY: all clean test shared examples
+.PHONY: all clean test check shared examples

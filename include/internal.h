@@ -90,18 +90,24 @@ void idct_matrix_2d(const int32_t *input, int32_t *output);
 /* ========== DCT Functions - RDCT (Cintra-Bayer 2011) ========== */
 void dct_rdct_2d(const int32_t *input, int32_t *output);
 void idct_rdct_2d(const int32_t *input, int32_t *output);
+void idct_rdct_legacy_2d(const int32_t *input, int32_t *output);
 
 /* ========== DCT Functions - Silveira et al. 2022 ========== */
 void dct_silveira_j3_2d(const int32_t *input, int32_t *output);
 void idct_silveira_j3_2d(const int32_t *input, int32_t *output);
+void idct_silveira_j3_legacy_2d(const int32_t *input, int32_t *output);
 void dct_silveira_j7_2d(const int32_t *input, int32_t *output);
 void idct_silveira_j7_2d(const int32_t *input, int32_t *output);
+void idct_silveira_j7_legacy_2d(const int32_t *input, int32_t *output);
 
 /* ========== DCT Functions - Identity Transform ========== */
 void dct_identity_2d(const int32_t *input, int32_t *output);
 void idct_identity_2d(const int32_t *input, int32_t *output);
 
 /* ========== Quantization Functions ========== */
+/* Largest dequantized magnitude. 8-bit samples produce at most 2^15 (j=7 DC),
+ * plus half a quantization step at k = 32: below 2^17. */
+#define DEQUANT_LIMIT (1 << 18)
 void quantize(const int32_t dct_block[64], const int32_t quant_table[64],
               int32_t output[64]);
 void dequantize(const int32_t quant_block[64], const int32_t quant_table[64],
@@ -136,6 +142,12 @@ static inline uint8_t clamp_uint8(int32_t value) {
     return (uint8_t)value;
 }
 
+/* Saturated blue or red rounds to +128, one above the 8-bit chroma range that
+ * JFIF clamps to. Left alone, it overflows int16 in the j=7 DC coefficient. */
+static inline int32_t clamp_chroma(int32_t value) {
+    return value > 127 ? 127 : value;
+}
+
 /* Validate enum ranges */
 static inline int jpeg_valid_dct_method(int m) {
     return m >= JPEG_DCT_LOEFFLER && m <= JPEG_DCT_IDENTITY;
@@ -154,9 +166,8 @@ static inline int jpeg_valid_subsampling(int s) {
     return s >= JPEG_SUBSAMP_444 && s <= JPEG_SUBSAMP_420;
 }
 static inline int jpeg_valid_quality_factor(float q) {
-    /* Upper bound 32.0: above ~7481 the two-step norm correction in
-     * apply_approx_norm_correction overflows int32. 32 gives 4x headroom
-     * over the documented max (8.0=low quality). */
+    /* The upper bound keeps dequantized coefficients of valid streams below
+     * DEQUANT_LIMIT. The experimental range is 0.1 to 0.8. */
     return isfinite(q) && q > 0.0f && q <= 32.0f;
 }
 

@@ -4,16 +4,10 @@
  * The inverse transform uses small integer norm factors expressed as
  * additions, preserving the multiplier-free arithmetic profile of the
  * approximation kernels.
- *
- * apply_approx_norm_correction() uses two-step division to stay in int32:
- *   Instead of q * (n_i * n_j) / 1048576, we compute:
- *     step1 = q * n_i / 1024  (with rounding)
- *     step2 = step1 * n_j / 1024  (with rounding)
- *   Max intermediate: 968 * 2896 = 2,803,328 -> fits int32.
  */
 
 #include <stdint.h>
-#include "../include/internal.h"
+#include "dct_int.h"
 
 static inline int32_t x2_i32(int32_t x) { return x + x; }
 static inline int32_t x3_i32(int32_t x) { return x + x + x; }
@@ -37,18 +31,22 @@ static void dct_1d_stride(const int32_t *src, int s, int32_t *dst)
     int32_t x6 = *p; p += s;
     int32_t x7 = *p;
 
-    dst[0] =  x0+x1+x2+x3+x4+x5+x6+x7;
-    dst[1] =  x0+x1+x2      -x5-x6-x7;
-    dst[2] =  x0      -x3-x4      +x7;
-    dst[3] =  x0   -x2-x3+x4+x5   -x7;
-    dst[4] =  x0-x1-x2+x3+x4-x5-x6+x7;
-    dst[5] =  x0-x1   +x3-x4   +x6-x7;
-    dst[6] =    -x1+x2      +x5-x6;
-    dst[7] =    -x1+x2-x3+x4-x5+x6;
+    /* Fast algorithm of Fig. 1: 22 additions. */
+    int32_t s07 = x0+x7, s16 = x1+x6, s25 = x2+x5, s34 = x3+x4;
+    int32_t d07 = x0-x7, d16 = x1-x6, d25 = x2-x5, d34 = x3-x4;
+    int32_t outer = s07+s34, inner = s16+s25;
+    dst[0] = outer+inner;
+    dst[1] = d07+d16+d25;
+    dst[2] = s07-s34;
+    dst[3] = d07-d25-d34;
+    dst[4] = outer-inner;
+    dst[5] = d07-d16+d34;
+    dst[6] = s25-s16;
+    dst[7] = d25-d16-d34;
 }
 
-/* -- Inverse 1D -------------------------------------------------------- */
-static void idct_1d_stride(const int32_t *src, int32_t *dst, int s)
+/* -- Inverse 1D, scaled by 24 ------------------------------------------- */
+static void inverse(const int32_t *src, int32_t *dst)
 {
     int32_t a0 = x3_i32(src[0]);
     int32_t a1 = x4_i32(src[1]);
@@ -59,15 +57,19 @@ static void idct_1d_stride(const int32_t *src, int32_t *dst, int s)
     int32_t a6 = x6_i32(src[6]);
     int32_t a7 = x4_i32(src[7]);
 
-    int32_t *p = dst;
-    *p = codec_div_round_symm(a0+a1+a2+a3+a4+a5, 24); p += s;
-    *p = codec_div_round_symm(a0+a1-a4-a5-a6-a7, 24); p += s;
-    *p = codec_div_round_symm(a0+a1-a3-a4+a6+a7, 24); p += s;
-    *p = codec_div_round_symm(a0-a2-a3+a4+a5-a7, 24); p += s;
-    *p = codec_div_round_symm(a0-a2+a3+a4-a5+a7, 24); p += s;
-    *p = codec_div_round_symm(a0-a1+a3-a4+a6-a7, 24); p += s;
-    *p = codec_div_round_symm(a0-a1-a4+a5-a6+a7, 24); p += s;
-    *p = codec_div_round_symm(a0-a1+a2-a3+a4-a5, 24);
+    /* Transposed flow graph of the forward kernel. */
+    int32_t p = a0+a4, m = a0-a4;
+    int32_t s07 = p+a2, s34 = p-a2, s16 = m-a6, s25 = m+a6;
+    int32_t d07 = a1+a3+a5, d16 = a1-a5-a7;
+    int32_t d25 = a1-a3+a7, d34 = a5-a3-a7;
+    dst[0] = s07+d07;
+    dst[1] = s16+d16;
+    dst[2] = s25+d25;
+    dst[3] = s34+d34;
+    dst[4] = s34-d34;
+    dst[5] = s25-d25;
+    dst[6] = s16-d16;
+    dst[7] = s07-d07;
 }
 
 /* apply_approx_norm_correction() is defined in quantization.c */
@@ -101,16 +103,10 @@ void dct_rdct_2d(const int32_t *in, int32_t *out)
 
 void idct_rdct_2d(const int32_t *in, int32_t *out)
 {
-    int32_t temp[64], col[8];
+    inverse_int_2d(in, out, inverse, 24);
+}
 
-    for (int x = 0; x < 8; x++) {
-        const int32_t *p = in + x;
-        for (int y = 0; y < 8; y++, p += 8) col[y] = *p;
-        idct_1d_stride(col, temp + x, 8);
-    }
-
-    int32_t *row_out = out;
-    const int32_t *row_tmp = temp;
-    for (int y = 0; y < 8; y++, row_tmp += 8, row_out += 8)
-        idct_1d_stride(row_tmp, row_out, 1);
+void idct_rdct_legacy_2d(const int32_t *in, int32_t *out)
+{
+    inverse_int_legacy_2d(in, out, inverse, 24);
 }

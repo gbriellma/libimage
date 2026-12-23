@@ -14,11 +14,11 @@
  * implementation computes 2*T(a) in the 1-D pass so that the 1/2
  * coefficients from the paper are represented exactly without lossy right
  * shifts. The rows are orthogonal but not unit-norm, so the inverse applies
- * D^-1 T^T with small integer row-scale factors expressed as additions and
- * one final symmetric rounded division.
+ * D^-1 T^T with small integer row-scale factors expressed as additions. The
+ * common denominator is removed once, after both 1-D passes (see dct_int.h).
  */
 
-#include "../include/internal.h"
+#include "dct_int.h"
 
 static inline int32_t x2_i32(int32_t x) { return x + x; }
 static inline int32_t x4_i32(int32_t x)
@@ -78,7 +78,7 @@ static void dct_j3_1d_stride(const int32_t *src, int s, int32_t *dst)
     dst[7] = d25-d34;
 }
 
-static void idct_j3_1d_stride(const int32_t *src, int32_t *dst, int s)
+static void inverse_j3(const int32_t *src, int32_t *dst)
 {
     int32_t z0 = src[0];
     int32_t z1 = x2_i32(src[1]);
@@ -89,15 +89,18 @@ static void idct_j3_1d_stride(const int32_t *src, int32_t *dst, int s)
     int32_t z6 = x2_i32(src[6]);
     int32_t z7 = x2_i32(src[7]);
 
-    int32_t *p = dst;
-    *p = codec_div_round_symm(z0+z1+z2+z4+z5, 8); p += s;
-    *p = codec_div_round_symm(z0+z1-z4-z5-z6, 8); p += s;
-    *p = codec_div_round_symm(z0-z3-z4+z6+z7, 8); p += s;
-    *p = codec_div_round_symm(z0-z2-z3+z4-z7, 8); p += s;
-    *p = codec_div_round_symm(z0-z2+z3+z4+z7, 8); p += s;
-    *p = codec_div_round_symm(z0+z3-z4+z6-z7, 8); p += s;
-    *p = codec_div_round_symm(z0-z1-z4+z5-z6, 8); p += s;
-    *p = codec_div_round_symm(z0-z1+z2+z4-z5, 8);
+    int32_t p = z0+z4, m = z0-z4;
+    int32_t s07 = p+z2, s34 = p-z2, s16 = m-z6, s25 = m+z6;
+    int32_t d07 = z1+z5, d16 = z1-z5;
+    int32_t d25 = z7-z3, d34 = -z3-z7;
+    dst[0] = s07+d07;
+    dst[1] = s16+d16;
+    dst[2] = s25+d25;
+    dst[3] = s34+d34;
+    dst[4] = s34-d34;
+    dst[5] = s25-d25;
+    dst[6] = s16-d16;
+    dst[7] = s07-d07;
 }
 
 static void dct_j7_1d_stride(const int32_t *src, int s, int32_t *dst)
@@ -113,70 +116,68 @@ static void dct_j7_1d_stride(const int32_t *src, int s, int32_t *dst)
     int32_t x7 = *p;
 
     /* Implements 2*T(a) for the j=7 instance from Table 1. Scaling by
-     * two removes the rational 1/2 coefficients without truncation. */
-    dst[0] = x2_i32(x0+x1+x2+x3+x4+x5+x6+x7);
-    dst[1] = x2_i32(x0) + x2_i32(x1) + x2
-           - x5 - x2_i32(x6) - x2_i32(x7);
-    dst[2] = x2_i32(x0-x3-x4+x7);
-    dst[3] = x0 - x2_i32(x2) - x2_i32(x3)
-           + x2_i32(x4) + x2_i32(x5) - x7;
-    dst[4] = x2_i32(x0-x1-x2+x3+x4-x5-x6+x7);
-    dst[5] = x2_i32(x0) - x2_i32(x1) + x3
-           - x4 + x2_i32(x6) - x2_i32(x7);
-    dst[6] = x2_i32(-x1+x2+x5-x6);
-    dst[7] = -x1 + x2_i32(x2) - x2_i32(x3)
-           + x2_i32(x4) - x2_i32(x5) + x6;
+     * two removes the rational 1/2 coefficients without truncation.
+     * 22 additions as in eq. (5); the doublings take the place of shifts. */
+    int32_t s07 = x0+x7, s16 = x1+x6, s25 = x2+x5, s34 = x3+x4;
+    int32_t d07 = x0-x7, d16 = x1-x6, d25 = x2-x5, d34 = x3-x4;
+    int32_t outer = s07+s34, inner = s16+s25;
+    dst[0] = x2_i32(outer+inner);
+    dst[1] = x2_i32(d07+d16)+d25;
+    dst[2] = x2_i32(s07-s34);
+    dst[3] = d07-x2_i32(d25+d34);
+    dst[4] = x2_i32(outer-inner);
+    dst[5] = x2_i32(d07-d16)+d34;
+    dst[6] = x2_i32(s25-s16);
+    dst[7] = x2_i32(d25-d34)-d16;
 }
 
-static void idct_j7_1d_stride(const int32_t *src, int32_t *dst, int s)
+static void inverse_j7(const int32_t *src, int32_t *dst)
 {
-    int32_t z0 = x9_i32(src[0]);
-    int32_t z1 = x16_i32(src[1]);
-    int32_t z2 = x18_i32(src[2]);
-    int32_t z3 = x16_i32(src[3]);
-    int32_t z4 = x9_i32(src[4]);
-    int32_t z5 = x16_i32(src[5]);
-    int32_t z6 = x18_i32(src[6]);
-    int32_t z7 = x16_i32(src[7]);
+    /* Odd rows: z = 16 X with coefficient 1, h = 8 X with coefficient 1/2. */
+    int32_t h1 = x8_i32(src[1]), z1 = h1+h1;
+    int32_t h3 = x8_i32(src[3]), z3 = h3+h3;
+    int32_t h5 = x8_i32(src[5]), z5 = h5+h5;
+    int32_t h7 = x8_i32(src[7]), z7 = h7+h7;
+    int32_t z0 = x9_i32(src[0]), z4 = x9_i32(src[4]);
+    int32_t z2 = x18_i32(src[2]), z6 = x18_i32(src[6]);
 
-    int32_t *p = dst;
-    *p = codec_div_round_symm(z0+z1+z2+(z3/2)+z4+z5, 144); p += s;
-    *p = codec_div_round_symm(z0+z1-z4-z5-z6-(z7/2), 144); p += s;
-    *p = codec_div_round_symm(z0+(z1/2)-z3-z4+z6+z7, 144); p += s;
-    *p = codec_div_round_symm(z0-z2-z3+z4+(z5/2)-z7, 144); p += s;
-    *p = codec_div_round_symm(z0-z2+z3+z4-(z5/2)+z7, 144); p += s;
-    *p = codec_div_round_symm(z0-(z1/2)+z3-z4+z6-z7, 144); p += s;
-    *p = codec_div_round_symm(z0-z1-z4+z5-z6+(z7/2), 144); p += s;
-    *p = codec_div_round_symm(z0-z1+z2-(z3/2)+z4-z5, 144);
+    int32_t p = z0+z4, m = z0-z4;
+    int32_t s07 = p+z2, s34 = p-z2, s16 = m-z6, s25 = m+z6;
+    int32_t d07 = z1+h3+z5, d16 = z1-z5-h7;
+    int32_t d25 = h1-z3+z7, d34 = h5-z3-z7;
+    dst[0] = s07+d07;
+    dst[1] = s16+d16;
+    dst[2] = s25+d25;
+    dst[3] = s34+d34;
+    dst[4] = s34-d34;
+    dst[5] = s25-d25;
+    dst[6] = s16-d16;
+    dst[7] = s07-d07;
 }
 
-#define DEFINE_SILVEIRA(N)                                                     \
+#define DEFINE_SILVEIRA(N, SCALE)                                              \
     void dct_silveira_j##N##_2d(const int32_t *in, int32_t *out)               \
     {                                                                          \
         int32_t tmp[64];                                                       \
         const int32_t *row_in = in;                                            \
         int32_t *row_tmp = tmp;                                                \
         for (int y = 0; y < 8; y++, row_in += 8, row_tmp += 8)                 \
-            dct_j##N##_1d_stride(row_in, 1, row_tmp);                         \
+            dct_j##N##_1d_stride(row_in, 1, row_tmp);                          \
         int32_t *out_row = out;                                                \
         for (int x = 0; x < 8; x++, out_row += 8)                              \
-            dct_j##N##_1d_stride(tmp + x, 8, out_row);                        \
+            dct_j##N##_1d_stride(tmp + x, 8, out_row);                         \
         transpose_8x8(out);                                                    \
     }                                                                          \
                                                                                \
     void idct_silveira_j##N##_2d(const int32_t *in, int32_t *out)              \
     {                                                                          \
-        int32_t tmp[64], col[8];                                               \
-        for (int x = 0; x < 8; x++) {                                          \
-            const int32_t *p = in + x;                                         \
-            for (int y = 0; y < 8; y++, p += 8) col[y] = *p;                  \
-            idct_j##N##_1d_stride(col, tmp + x, 8);                           \
-        }                                                                      \
-        const int32_t *row_tmp = tmp;                                          \
-        int32_t *row_out = out;                                                \
-        for (int y = 0; y < 8; y++, row_tmp += 8, row_out += 8)                \
-            idct_j##N##_1d_stride(row_tmp, row_out, 1);                       \
+        inverse_int_2d(in, out, inverse_j##N, SCALE);                          \
+    }                                                                          \
+                                                                               \
+    void idct_silveira_j##N##_legacy_2d(const int32_t *in, int32_t *out)       \
+    {                                                                          \
+        inverse_int_legacy_2d(in, out, inverse_j##N, SCALE);                   \
     }
 
-DEFINE_SILVEIRA(3)
-DEFINE_SILVEIRA(7)
+DEFINE_SILVEIRA(3, 8)
+DEFINE_SILVEIRA(7, 144)

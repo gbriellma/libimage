@@ -102,6 +102,9 @@ void dct_identity_2d(const int32_t *input, int32_t *output);
 void idct_identity_2d(const int32_t *input, int32_t *output);
 
 /* ========== Quantization Functions ========== */
+/* Largest dequantized magnitude. 8-bit samples produce at most 2^15 (j=7 DC),
+ * plus half a quantization step at k = 32: below 2^17. */
+#define DEQUANT_LIMIT (1 << 18)
 void quantize(const int32_t dct_block[64], const int32_t quant_table[64],
               int32_t output[64]);
 void dequantize(const int32_t quant_block[64], const int32_t quant_table[64],

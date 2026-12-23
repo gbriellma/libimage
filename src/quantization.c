@@ -48,11 +48,15 @@ void quantize(const int32_t dct_block[64], const int32_t quant_table[64],
     }
 }
 
-/* Dequantization - simple multiply, already optimal */
+/* Dequantization. A valid encoder never exceeds DEQUANT_LIMIT; corrupted or
+ * hostile payloads can, and must not overflow the inverse transforms. */
 void dequantize(const int32_t quant_block[64], const int32_t quant_table[64],
                 int32_t output[64]) {
     for (int i = 0; i < 64; i++) {
-        output[i] = quant_block[i] * quant_table[i];
+        int64_t value = (int64_t)quant_block[i] * quant_table[i];
+        if (value > DEQUANT_LIMIT) value = DEQUANT_LIMIT;
+        if (value < -DEQUANT_LIMIT) value = -DEQUANT_LIMIT;
+        output[i] = (int32_t)value;
     }
 }
 

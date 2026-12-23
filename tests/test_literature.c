@@ -304,6 +304,37 @@ static void test_edge_replication(void)
     CHECK(ok, "partial blocks replicate the last column and line");
 }
 
+/* --------------------------------- Decoder ------------------------------ */
+
+/* The largest coefficients a frame can carry must saturate, not overflow. */
+static void test_extreme_payload(void)
+{
+    int ok = 1;
+    for (int m = 0; m < NUM_METHODS; m++)
+        for (int sign = 0; sign < 2; sign++) {
+            jpeg_compressed_t *comp = jpeg_frame_alloc_compressed(8, 8, JPEG_SUBSAMP_444,
+                                                                  JPEG_COLORSPACE_GRAYSCALE);
+            jpeg_image_t *image = NULL;
+            if (!comp) { ok = 0; continue; }
+            comp->quality_factor = 32.0f;
+            comp->dct_method = METHODS[m].id;
+            comp->y_quantized[0] = sign ? INT16_MIN : INT16_MAX;
+            if (jpeg_decompress(comp, &image) != JPEG_SUCCESS) ok = 0;
+            else
+                for (int i = 0; i < 64; i++)
+                    if (image->data[i] != (sign ? 0 : 255)) ok = 0;
+            jpeg_free_image(image);
+            image = NULL;
+            /* Every coefficient at the limit: meaningful under UBSan. */
+            for (int i = 0; i < 64; i++)
+                comp->y_quantized[i] = ((i + i / 8 + sign) & 1) ? INT16_MIN : INT16_MAX;
+            if (jpeg_decompress(comp, &image) != JPEG_SUCCESS) ok = 0;
+            jpeg_free_image(image);
+            jpeg_free_compressed(comp);
+        }
+    CHECK(ok, "extreme DC coefficients saturate to black and white");
+}
+
 int main(void)
 {
     printf("libimage literature conformance %s\n", jpeg_version());
@@ -316,6 +347,7 @@ int main(void)
     test_color_conversion();
     test_saturated_colors_serialize();
     test_edge_replication();
+    test_extreme_payload();
 
     if (g_failures) printf("%d conformance check(s) failed.\n", g_failures);
     else printf("All conformance checks passed.\n");

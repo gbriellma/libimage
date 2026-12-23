@@ -89,14 +89,18 @@ static void inverse_j3(const int32_t *src, int32_t *dst)
     int32_t z6 = x2_i32(src[6]);
     int32_t z7 = x2_i32(src[7]);
 
-    dst[0] = z0+z1+z2+z4+z5;
-    dst[1] = z0+z1-z4-z5-z6;
-    dst[2] = z0-z3-z4+z6+z7;
-    dst[3] = z0-z2-z3+z4-z7;
-    dst[4] = z0-z2+z3+z4+z7;
-    dst[5] = z0+z3-z4+z6-z7;
-    dst[6] = z0-z1-z4+z5-z6;
-    dst[7] = z0-z1+z2+z4-z5;
+    int32_t p = z0+z4, m = z0-z4;
+    int32_t s07 = p+z2, s34 = p-z2, s16 = m-z6, s25 = m+z6;
+    int32_t d07 = z1+z5, d16 = z1-z5;
+    int32_t d25 = z7-z3, d34 = -z3-z7;
+    dst[0] = s07+d07;
+    dst[1] = s16+d16;
+    dst[2] = s25+d25;
+    dst[3] = s34+d34;
+    dst[4] = s34-d34;
+    dst[5] = s25-d25;
+    dst[6] = s16-d16;
+    dst[7] = s07-d07;
 }
 
 static void dct_j7_1d_stride(const int32_t *src, int s, int32_t *dst)
@@ -112,40 +116,43 @@ static void dct_j7_1d_stride(const int32_t *src, int s, int32_t *dst)
     int32_t x7 = *p;
 
     /* Implements 2*T(a) for the j=7 instance from Table 1. Scaling by
-     * two removes the rational 1/2 coefficients without truncation. */
-    dst[0] = x2_i32(x0+x1+x2+x3+x4+x5+x6+x7);
-    dst[1] = x2_i32(x0) + x2_i32(x1) + x2
-           - x5 - x2_i32(x6) - x2_i32(x7);
-    dst[2] = x2_i32(x0-x3-x4+x7);
-    dst[3] = x0 - x2_i32(x2) - x2_i32(x3)
-           + x2_i32(x4) + x2_i32(x5) - x7;
-    dst[4] = x2_i32(x0-x1-x2+x3+x4-x5-x6+x7);
-    dst[5] = x2_i32(x0) - x2_i32(x1) + x3
-           - x4 + x2_i32(x6) - x2_i32(x7);
-    dst[6] = x2_i32(-x1+x2+x5-x6);
-    dst[7] = -x1 + x2_i32(x2) - x2_i32(x3)
-           + x2_i32(x4) - x2_i32(x5) + x6;
+     * two removes the rational 1/2 coefficients without truncation.
+     * 22 additions as in eq. (5); the doublings take the place of shifts. */
+    int32_t s07 = x0+x7, s16 = x1+x6, s25 = x2+x5, s34 = x3+x4;
+    int32_t d07 = x0-x7, d16 = x1-x6, d25 = x2-x5, d34 = x3-x4;
+    int32_t outer = s07+s34, inner = s16+s25;
+    dst[0] = x2_i32(outer+inner);
+    dst[1] = x2_i32(d07+d16)+d25;
+    dst[2] = x2_i32(s07-s34);
+    dst[3] = d07-x2_i32(d25+d34);
+    dst[4] = x2_i32(outer-inner);
+    dst[5] = x2_i32(d07-d16)+d34;
+    dst[6] = x2_i32(s25-s16);
+    dst[7] = x2_i32(d25-d34)-d16;
 }
 
 static void inverse_j7(const int32_t *src, int32_t *dst)
 {
-    int32_t z0 = x9_i32(src[0]);
-    int32_t z1 = x16_i32(src[1]);
-    int32_t z2 = x18_i32(src[2]);
-    int32_t z3 = x16_i32(src[3]);
-    int32_t z4 = x9_i32(src[4]);
-    int32_t z5 = x16_i32(src[5]);
-    int32_t z6 = x18_i32(src[6]);
-    int32_t z7 = x16_i32(src[7]);
+    /* Odd rows: z = 16 X with coefficient 1, h = 8 X with coefficient 1/2. */
+    int32_t h1 = x8_i32(src[1]), z1 = h1+h1;
+    int32_t h3 = x8_i32(src[3]), z3 = h3+h3;
+    int32_t h5 = x8_i32(src[5]), z5 = h5+h5;
+    int32_t h7 = x8_i32(src[7]), z7 = h7+h7;
+    int32_t z0 = x9_i32(src[0]), z4 = x9_i32(src[4]);
+    int32_t z2 = x18_i32(src[2]), z6 = x18_i32(src[6]);
 
-    dst[0] = z0+z1+z2+(z3/2)+z4+z5;
-    dst[1] = z0+z1-z4-z5-z6-(z7/2);
-    dst[2] = z0+(z1/2)-z3-z4+z6+z7;
-    dst[3] = z0-z2-z3+z4+(z5/2)-z7;
-    dst[4] = z0-z2+z3+z4-(z5/2)+z7;
-    dst[5] = z0-(z1/2)+z3-z4+z6-z7;
-    dst[6] = z0-z1-z4+z5-z6+(z7/2);
-    dst[7] = z0-z1+z2-(z3/2)+z4-z5;
+    int32_t p = z0+z4, m = z0-z4;
+    int32_t s07 = p+z2, s34 = p-z2, s16 = m-z6, s25 = m+z6;
+    int32_t d07 = z1+h3+z5, d16 = z1-z5-h7;
+    int32_t d25 = h1-z3+z7, d34 = h5-z3-z7;
+    dst[0] = s07+d07;
+    dst[1] = s16+d16;
+    dst[2] = s25+d25;
+    dst[3] = s34+d34;
+    dst[4] = s34-d34;
+    dst[5] = s25-d25;
+    dst[6] = s16-d16;
+    dst[7] = s07-d07;
 }
 
 #define DEFINE_SILVEIRA(N, SCALE)                                              \

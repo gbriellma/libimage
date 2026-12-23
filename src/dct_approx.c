@@ -31,17 +31,21 @@ static void dct_1d_stride(const int32_t *src, int s, int32_t *dst)
     int32_t x6 = *p; p += s;
     int32_t x7 = *p;
 
-    dst[0] =  x0+x1+x2+x3+x4+x5+x6+x7;
-    dst[1] =  x0+x1+x2      -x5-x6-x7;
-    dst[2] =  x0      -x3-x4      +x7;
-    dst[3] =  x0   -x2-x3+x4+x5   -x7;
-    dst[4] =  x0-x1-x2+x3+x4-x5-x6+x7;
-    dst[5] =  x0-x1   +x3-x4   +x6-x7;
-    dst[6] =    -x1+x2      +x5-x6;
-    dst[7] =    -x1+x2-x3+x4-x5+x6;
+    /* Fast algorithm of Fig. 1: 22 additions. */
+    int32_t s07 = x0+x7, s16 = x1+x6, s25 = x2+x5, s34 = x3+x4;
+    int32_t d07 = x0-x7, d16 = x1-x6, d25 = x2-x5, d34 = x3-x4;
+    int32_t outer = s07+s34, inner = s16+s25;
+    dst[0] = outer+inner;
+    dst[1] = d07+d16+d25;
+    dst[2] = s07-s34;
+    dst[3] = d07-d25-d34;
+    dst[4] = outer-inner;
+    dst[5] = d07-d16+d34;
+    dst[6] = s25-s16;
+    dst[7] = d25-d16-d34;
 }
 
-/* -- Inverse 1D -------------------------------------------------------- */
+/* -- Inverse 1D, scaled by 24 ------------------------------------------- */
 static void inverse(const int32_t *src, int32_t *dst)
 {
     int32_t a0 = x3_i32(src[0]);
@@ -53,14 +57,19 @@ static void inverse(const int32_t *src, int32_t *dst)
     int32_t a6 = x6_i32(src[6]);
     int32_t a7 = x4_i32(src[7]);
 
-    dst[0] = a0+a1+a2+a3+a4+a5;
-    dst[1] = a0+a1-a4-a5-a6-a7;
-    dst[2] = a0+a1-a3-a4+a6+a7;
-    dst[3] = a0-a2-a3+a4+a5-a7;
-    dst[4] = a0-a2+a3+a4-a5+a7;
-    dst[5] = a0-a1+a3-a4+a6-a7;
-    dst[6] = a0-a1-a4+a5-a6+a7;
-    dst[7] = a0-a1+a2-a3+a4-a5;
+    /* Transposed flow graph of the forward kernel. */
+    int32_t p = a0+a4, m = a0-a4;
+    int32_t s07 = p+a2, s34 = p-a2, s16 = m-a6, s25 = m+a6;
+    int32_t d07 = a1+a3+a5, d16 = a1-a5-a7;
+    int32_t d25 = a1-a3+a7, d34 = a5-a3-a7;
+    dst[0] = s07+d07;
+    dst[1] = s16+d16;
+    dst[2] = s25+d25;
+    dst[3] = s34+d34;
+    dst[4] = s34-d34;
+    dst[5] = s25-d25;
+    dst[6] = s16-d16;
+    dst[7] = s07-d07;
 }
 
 /* apply_approx_norm_correction() is defined in quantization.c */

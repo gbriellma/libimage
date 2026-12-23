@@ -2,11 +2,11 @@
  *
  * v2: adds direct image-to-block extraction (no intermediate channel buffers),
  *     chroma subsampling (4:2:0, 4:2:2), and block-to-image write-back.
- *     Legacy extract_blocks/reconstruct_channel kept for compatibility.
+ *     Legacy limgi_extract_blocks/limgi_reconstruct_channel kept for compatibility.
  */
 
 #include "../include/internal.h"
-#include "../include/jpeg_codec.h"
+#include "../include/libimage.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -41,7 +41,7 @@ static inline void clamped_columns(int32_t x0, int32_t width, int channels, int 
         offsets[i] = (size_t)clamp_index(x0 + i, width) * (size_t)channels;
 }
 
-void extract_luma_block_rgb(const uint8_t *rgb, int32_t width, int32_t height,
+void limgi_extract_luma_block_rgb(const uint8_t *rgb, int32_t width, int32_t height,
                             int32_t bx, int32_t by, int32_t block[64])
 {
     size_t col[8];
@@ -56,7 +56,7 @@ void extract_luma_block_rgb(const uint8_t *rgb, int32_t width, int32_t height,
     }
 }
 
-void extract_luma_block_gray(const uint8_t *gray, int32_t width, int32_t height,
+void limgi_extract_luma_block_gray(const uint8_t *gray, int32_t width, int32_t height,
                              int32_t bx, int32_t by, int32_t block[64])
 {
     size_t col[8];
@@ -97,21 +97,21 @@ static inline void extract_chroma_blocks(const uint8_t *rgb, int32_t width, int3
     }
 }
 
-void extract_chroma_blocks_444(const uint8_t *rgb, int32_t width, int32_t height,
+void limgi_extract_chroma_blocks_444(const uint8_t *rgb, int32_t width, int32_t height,
                                int32_t bx, int32_t by,
                                int32_t cb_block[64], int32_t cr_block[64])
 {
     extract_chroma_blocks(rgb, width, height, bx, by, 1, 1, cb_block, cr_block);
 }
 
-void extract_chroma_blocks_420(const uint8_t *rgb, int32_t width, int32_t height,
+void limgi_extract_chroma_blocks_420(const uint8_t *rgb, int32_t width, int32_t height,
                                int32_t mcx, int32_t mcy,
                                int32_t cb_block[64], int32_t cr_block[64])
 {
     extract_chroma_blocks(rgb, width, height, mcx, mcy, 2, 2, cb_block, cr_block);
 }
 
-void extract_chroma_blocks_422(const uint8_t *rgb, int32_t width, int32_t height,
+void limgi_extract_chroma_blocks_422(const uint8_t *rgb, int32_t width, int32_t height,
                                int32_t mcx, int32_t mcy,
                                int32_t cb_block[64], int32_t cr_block[64])
 {
@@ -128,7 +128,7 @@ void extract_chroma_blocks_422(const uint8_t *rgb, int32_t width, int32_t height
 #define INV_CR_G 183
 #define INV_CB_B 454
 
-void write_block_to_rgb(uint8_t *rgb, int32_t width, int32_t height,
+void limgi_write_block_to_rgb(uint8_t *rgb, int32_t width, int32_t height,
                         int32_t bx, int32_t by,
                         const int32_t y_block[64],
                         const int32_t cb_block[64],
@@ -158,7 +158,7 @@ void write_block_to_rgb(uint8_t *rgb, int32_t width, int32_t height,
     }
 }
 
-void write_block_to_gray(uint8_t *gray, int32_t width, int32_t height,
+void limgi_write_block_to_gray(uint8_t *gray, int32_t width, int32_t height,
                          int32_t bx, int32_t by,
                          const int32_t y_block[64])
 {
@@ -179,7 +179,7 @@ void write_block_to_gray(uint8_t *gray, int32_t width, int32_t height,
  * ================================================================ */
 
 /* 4:2:0: nearest-neighbor upsample 8x8 -> four 8x8 blocks covering 16x16 */
-void upsample_chroma_420(const int32_t chroma_8x8[64],
+void limgi_upsample_chroma_420(const int32_t chroma_8x8[64],
                          int32_t out_tl[64], int32_t out_tr[64],
                          int32_t out_bl[64], int32_t out_br[64])
 {
@@ -208,7 +208,7 @@ void upsample_chroma_420(const int32_t chroma_8x8[64],
 
 /* 4:2:2: nearest-neighbor upsample 8x8 -> two 8x8 blocks (left, right)
  * covering 16x8 pixels (horizontal-only downsample). */
-void upsample_chroma_422(const int32_t chroma_8x8[64],
+void limgi_upsample_chroma_422(const int32_t chroma_8x8[64],
                          int32_t out_left[64], int32_t out_right[64])
 {
     for (int r = 0; r < 8; r++) {
@@ -290,7 +290,7 @@ static void extract_edge_blocks(const int32_t *channel, int32_t width, int32_t h
     }
 }
 
-int extract_blocks(const int32_t *channel, int32_t width, int32_t height,
+int limgi_extract_blocks(const int32_t *channel, int32_t width, int32_t height,
                    int32_t **blocks, int32_t *num_blocks) {
     size_t total_coeffs, total_bytes;
 
@@ -363,7 +363,7 @@ static void reconstruct_edge_blocks(const int32_t *blocks, int32_t width, int32_
     }
 }
 
-int reconstruct_channel(const int32_t *blocks, int32_t num_blocks __attribute__((unused)),
+int limgi_reconstruct_channel(const int32_t *blocks, int32_t num_blocks __attribute__((unused)),
                         int32_t width, int32_t height, int32_t *channel) {
     if (!blocks || !channel) return -1;
     int32_t bx = (width + 7) / 8, by = (height + 7) / 8;
@@ -375,7 +375,7 @@ int reconstruct_channel(const int32_t *blocks, int32_t num_blocks __attribute__(
 }
 
 /* RGB565 to RGB888 (for embedded cameras) */
-void convert_rgb565_to_rgb888(const uint16_t *in, uint8_t *out, int w, int h) {
+void limgi_convert_rgb565_to_rgb888(const uint16_t *in, uint8_t *out, int w, int h) {
     const uint8_t *src = (const uint8_t *)in;
     int n = w * h;
     while (n--) {

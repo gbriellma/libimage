@@ -25,35 +25,35 @@ typedef struct {
     output_t out;
     int64_t encode_us;
     size_t heap_used;
-    jpeg_error_t error;
+    limg_error_t error;
 } result_t;
 
 /* rows_per_call = 1 imitates a sensor that delivers line by line. */
 static result_t run(const case_t *c, int rows_per_call)
 {
-    jpeg_params_t params = {IMAGE_QUALITY, c->method, c->subsampling, 0};
-    result_t r = {{0, 2166136261u}, 0, 0, JPEG_SUCCESS};
+    limg_params_t params = {IMAGE_QUALITY, c->method, c->subsampling, 0};
+    result_t r = {{0, 2166136261u}, 0, 0, LIMG_SUCCESS};
     size_t free_before = heap_caps_get_free_size(MALLOC_CAP_8BIT);
-    jpeg_stream_t *stream = NULL;
+    limg_stream_t *stream = NULL;
     int64_t start = esp_timer_get_time();
 
-    r.error = jpeg_stream_open(IMAGE_WIDTH, IMAGE_HEIGHT, JPEG_COLORSPACE_RGB, &params,
+    r.error = limg_stream_open(IMAGE_WIDTH, IMAGE_HEIGHT, LIMG_COLORSPACE_RGB, &params,
                                hash_output, &r.out, &stream);
     r.encode_us += esp_timer_get_time() - start;
-    if (r.error != JPEG_SUCCESS) return r;
+    if (r.error != LIMG_SUCCESS) return r;
 
     for (int y = 0; y < IMAGE_HEIGHT; y += rows_per_call) {
         make_rows(s_rows, y, rows_per_call);        /* not timed */
         gpio_set_level(BENCH_GPIO, 1);
         start = esp_timer_get_time();
-        jpeg_stream_write_rows(stream, s_rows, 0, rows_per_call);
+        limg_stream_write_rows(stream, s_rows, 0, rows_per_call);
         r.encode_us += esp_timer_get_time() - start;
         gpio_set_level(BENCH_GPIO, 0);
     }
     /* The stream only allocates, so its use is highest just before close. */
     r.heap_used = free_before - heap_caps_get_free_size(MALLOC_CAP_8BIT);
     start = esp_timer_get_time();
-    r.error = jpeg_stream_close(stream);
+    r.error = limg_stream_close(stream);
     r.encode_us += esp_timer_get_time() - start;
     return r;
 }
@@ -64,7 +64,7 @@ void app_main(void)
     gpio_set_direction(BENCH_GPIO, GPIO_MODE_OUTPUT);
 
     printf("libimage %s, %dx%d RGB, k = %.1f, %d runs, PSRAM %u bytes, internal RAM free %u bytes\n",
-           jpeg_version(), IMAGE_WIDTH, IMAGE_HEIGHT, (double)IMAGE_QUALITY, BENCH_RUNS,
+           limg_version(), IMAGE_WIDTH, IMAGE_HEIGHT, (double)IMAGE_QUALITY, BENCH_RUNS,
            (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     printf("method,subsampling,rows_per_call,bytes,mean_us,min_us,heap_bytes,output\n");
@@ -76,7 +76,7 @@ void app_main(void)
             result_t r = {0};
             for (int n = 0; n < BENCH_RUNS; n++) {
                 r = run(c, rows);
-                if (r.error != JPEG_SUCCESS) break;
+                if (r.error != LIMG_SUCCESS) break;
                 sum += r.encode_us;
                 if (r.encode_us < shortest) shortest = r.encode_us;
             }
@@ -84,10 +84,10 @@ void app_main(void)
              * PC and move a coefficient. The integer transforms must match. */
             int same = r.out.length == c->expected.length && r.out.hash == c->expected.hash;
             printf("%s,%s,%d,%u,%lld,%lld,%u,%s\n", METHOD_NAMES[c->method],
-                   c->subsampling == JPEG_SUBSAMP_444 ? "444" : "420", rows,
+                   c->subsampling == LIMG_SUBSAMP_444 ? "444" : "420", rows,
                    (unsigned)r.out.length, (long long)(sum / BENCH_RUNS), (long long)shortest,
                    (unsigned)r.heap_used,
-                   r.error != JPEG_SUCCESS ? jpeg_error_string(r.error) : same ? "same as PC" : "differs from PC");
+                   r.error != LIMG_SUCCESS ? limg_error_string(r.error) : same ? "same as PC" : "differs from PC");
             vTaskDelay(pdMS_TO_TICKS(200));     /* idle gap, visible on the meter */
         }
     }

@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <jpeglib.h>
 
-#include "jpeg_codec.h"
+#include "libimage.h"
 #include "internal.h"
 
 #include <math.h>
@@ -70,8 +70,8 @@ static long decode(const uint8_t *file, size_t length, int w, int h, int channel
     return warnings;
 }
 
-/* Largest difference between the levels in the file and those of jpeg_compress. */
-static int level_difference(const uint8_t *file, size_t length, const jpeg_compressed_t *comp)
+/* Largest difference between the levels in the file and those of limg_compress. */
+static int level_difference(const uint8_t *file, size_t length, const limg_compressed_t *comp)
 {
     struct jpeg_decompress_struct d;
     struct jpeg_error_mgr err;
@@ -83,7 +83,7 @@ static int level_difference(const uint8_t *file, size_t length, const jpeg_compr
     jpeg_read_header(&d, TRUE);
     jvirt_barray_ptr *arrays = jpeg_read_coefficients(&d);
     for (int c = 0; c < d.num_components; c++) {
-        /* jpeg_compress stores only the blocks that hold pixels. */
+        /* limg_compress stores only the blocks that hold pixels. */
         int across = c == 0 ? (comp->width + 7) / 8
                             : (comp->width + (comp->subsampling ? 15 : 7)) / (comp->subsampling ? 16 : 8);
         int blocks = c == 0 ? comp->num_blocks_y : comp->num_blocks_chroma;
@@ -112,7 +112,7 @@ static double psnr(const uint8_t *a, const uint8_t *b, size_t n)
 static double ideal_psnr(int method, const uint8_t *gray, int w, int h)
 {
     double basis[8][8], norm[8], sum = 0;
-    void (*forward)(const int32_t *, int32_t *) = codec_forward_dct((jpeg_dct_method_t)method);
+    void (*forward)(const int32_t *, int32_t *) = limgi_forward_dct((limg_dct_method_t)method);
     int32_t block[64], coeffs[64];
 
     for (int u = 0; u < 8; u++) {
@@ -146,7 +146,7 @@ int main(void)
     static const int SIZES[][2] = {{1, 1}, {7, 17}, {16, 16}, {65, 33}, {128, 96}};
     static const float FACTORS[] = {0.01f, 0.1f, 0.5f, 2.0f, 32.0f};
 
-    printf("libimage .jpg interoperability %s\n", jpeg_version());
+    printf("libimage .jpg interoperability %s\n", limg_version());
     for (int m = 0; m < 5; m++) {
         int files = 0, clean = 1, worst_level = 0;
         double reached = 0, limit = 99;
@@ -155,20 +155,20 @@ int main(void)
             int w = SIZES[z][0], h = SIZES[z][1], channels = gray ? 1 : 3;
             size_t n = (size_t)w * h * channels, length = 0;
             uint8_t *pixels = make_pixels(w, h, channels, noise), *decoded = malloc(n), *file;
-            jpeg_image_t image = {w, h, gray ? JPEG_COLORSPACE_GRAYSCALE : JPEG_COLORSPACE_RGB, pixels};
-            jpeg_params_t params = {FACTORS[k], (jpeg_dct_method_t)m, (jpeg_subsampling_t)ss, 0};
-            jpeg_compressed_t *comp = NULL;
+            limg_image_t image = {w, h, gray ? LIMG_COLORSPACE_GRAYSCALE : LIMG_COLORSPACE_RGB, pixels};
+            limg_params_t params = {FACTORS[k], (limg_dct_method_t)m, (limg_subsampling_t)ss, 0};
+            limg_compressed_t *comp = NULL;
 
-            jpeg_encode_jfif_buffer(&image, &params, NULL, 0, &length);
+            limg_jfif_encode_buffer(&image, &params, NULL, 0, &length);
             file = malloc(length);
             if (!file || !decoded) abort();
-            if (jpeg_encode_jfif_buffer(&image, &params, file, length, &length) != JPEG_SUCCESS) clean = 0;
+            if (limg_jfif_encode_buffer(&image, &params, file, length, &length) != LIMG_SUCCESS) clean = 0;
             else if (decode(file, length, w, h, channels, decoded) != 0) clean = 0;
             files++;
             /* Above k = 2 the steps saturate at 255; noise at k = 0.01 also
              * exceeds the baseline range of AC levels. */
             if (FACTORS[k] <= 2.0f && !(noise && FACTORS[k] < 0.1f) &&
-                    jpeg_compress(&image, &params, &comp) == JPEG_SUCCESS) {
+                    limg_compress(&image, &params, &comp) == LIMG_SUCCESS) {
                 int diff = level_difference(file, length, comp);
                 if (diff > worst_level) worst_level = diff;
             }
@@ -176,12 +176,12 @@ int main(void)
                 reached = psnr(pixels, decoded, n);
                 limit = ideal_psnr(m, pixels, w, h);
             }
-            jpeg_free_compressed(comp);
+            limg_free_compressed(comp);
             free(pixels); free(decoded); free(file);
         }
         CHECK(clean, "%s: libjpeg decodes %d files without warnings", METHODS[m], files);
-        if (m <= JPEG_DCT_MATRIX)
-            CHECK(worst_level == 0, "%s: the file holds the levels of jpeg_compress", METHODS[m]);
+        if (m <= LIMG_DCT_MATRIX)
+            CHECK(worst_level == 0, "%s: the file holds the levels of limg_compress", METHODS[m]);
         /* Rounding to 8 bits and to q = 1 limits the exact transforms. */
         if (limit > 50) limit = 50;
         CHECK(reached > limit - 0.5, "%s: %.1f dB with all steps equal to 1, limit %.1f dB",

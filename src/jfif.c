@@ -10,7 +10,7 @@
  * reconstructs it with the exact inverse DCT.
  */
 
-#include "../include/jpeg_codec.h"
+#include "../include/libimage.h"
 #include "../include/internal.h"
 
 #define JFIF_MAX_DIMENSION 65535
@@ -61,21 +61,21 @@ typedef struct {
     uint8_t  length[256];
 } huffman_t;
 
-struct jpeg_stream {
+struct limg_stream {
     int32_t width, height;
     int32_t rows_received;
     int32_t strip_rows;         /* rows waiting in strip */
     int channels, components;
     int luma_x, luma_y;         /* luma blocks per MCU in each direction */
-    jpeg_subsampling_t subsampling;
-    jpeg_error_t error;         /* first error; later calls return it */
+    limg_subsampling_t subsampling;
+    limg_error_t error;         /* first error; later calls return it */
 
     void (*dct)(const int32_t *, int32_t *);
     uint32_t reciprocal[2][64];
     int32_t dc_previous[3];
     huffman_t dc_codes[2], ac_codes[2];
 
-    jpeg_write_fn write;
+    limg_write_fn write;
     void *context;
     uint32_t bits;              /* pending bits, right-aligned */
     int bit_count;              /* always below 8 between symbols */
@@ -87,33 +87,33 @@ struct jpeg_stream {
 
 /* ========== Output ========== */
 
-static void flush_buffer(jpeg_stream_t *s)
+static void flush_buffer(limg_stream_t *s)
 {
-    if (s->error == JPEG_SUCCESS && s->used > 0 &&
+    if (s->error == LIMG_SUCCESS && s->used > 0 &&
             s->write(s->context, s->buffer, s->used) != 0)
-        s->error = JPEG_ERROR_WRITE_FAILED;
+        s->error = LIMG_ERROR_WRITE_FAILED;
     s->used = 0;
 }
 
-static inline void put_byte(jpeg_stream_t *s, uint8_t value)
+static inline void put_byte(limg_stream_t *s, uint8_t value)
 {
     if (s->used == JFIF_BUFFER_SIZE) flush_buffer(s);
     s->buffer[s->used++] = value;
 }
 
-static void put_u16(jpeg_stream_t *s, uint32_t value)
+static void put_u16(limg_stream_t *s, uint32_t value)
 {
     put_byte(s, (uint8_t)(value >> 8));
     put_byte(s, (uint8_t)value);
 }
 
-static void put_bytes(jpeg_stream_t *s, const uint8_t *data, size_t length)
+static void put_bytes(limg_stream_t *s, const uint8_t *data, size_t length)
 {
     for (size_t i = 0; i < length; i++) put_byte(s, data[i]);
 }
 
 /* At most 16 bits at a time, on top of the 7 that can be pending. */
-static inline void put_bits(jpeg_stream_t *s, uint32_t value, int length)
+static inline void put_bits(limg_stream_t *s, uint32_t value, int length)
 {
     s->bits = (s->bits << length) | value;
     s->bit_count += length;
@@ -140,7 +140,7 @@ static void build_huffman(huffman_t *table, const uint8_t bits[16], const uint8_
     }
 }
 
-static void write_huffman_table(jpeg_stream_t *s, int id, const uint8_t bits[16],
+static void write_huffman_table(limg_stream_t *s, int id, const uint8_t bits[16],
                                 const uint8_t *symbols)
 {
     int count = 0;
@@ -152,7 +152,7 @@ static void write_huffman_table(jpeg_stream_t *s, int id, const uint8_t bits[16]
     put_bytes(s, symbols, (size_t)count);
 }
 
-static void write_headers(jpeg_stream_t *s, const int32_t quant[2][64])
+static void write_headers(limg_stream_t *s, const int32_t quant[2][64])
 {
     static const uint8_t APP0[] = {
         0xFF, 0xD8,                         /* SOI */
@@ -167,7 +167,7 @@ static void write_headers(jpeg_stream_t *s, const int32_t quant[2][64])
         put_u16(s, 0xFFDB);
         put_u16(s, 2 + 1 + 64);
         put_byte(s, (uint8_t)t);            /* 8-bit precision */
-        for (int i = 0; i < 64; i++) put_byte(s, (uint8_t)quant[t][ZIGZAG_SCAN[i]]);
+        for (int i = 0; i < 64; i++) put_byte(s, (uint8_t)quant[t][limgi_ZIGZAG_SCAN[i]]);
     }
 
     put_u16(s, 0xFFC0);                     /* baseline sequential */
@@ -214,7 +214,7 @@ static inline int32_t clamp_level(int32_t value, int32_t low, int32_t high)
 }
 
 /* A Huffman symbol, then the value itself in its low `size` bits (F.1.2.1). */
-static inline void put_symbol(jpeg_stream_t *s, const huffman_t *table, int symbol,
+static inline void put_symbol(limg_stream_t *s, const huffman_t *table, int symbol,
                               int32_t value, int size)
 {
     put_bits(s, table->code[symbol], table->length[symbol]);
@@ -224,14 +224,14 @@ static inline void put_symbol(jpeg_stream_t *s, const huffman_t *table, int symb
     }
 }
 
-static void encode_block(jpeg_stream_t *s, const int32_t samples[64], int component)
+static void encode_block(limg_stream_t *s, const int32_t samples[64], int component)
 {
     int t = component != 0;
     int32_t coeffs[64], levels[64], dc, diff;
     int run = 0;
 
     s->dct(samples, coeffs);
-    quantize_reciprocal(coeffs, s->reciprocal[t], levels);
+    limgi_quantize_reciprocal(coeffs, s->reciprocal[t], levels);
 
     /* Baseline limits: AC fits 10 bits and a DC difference fits 11. */
     dc = clamp_level(levels[0], -1024, 1023);
@@ -241,7 +241,7 @@ static void encode_block(jpeg_stream_t *s, const int32_t samples[64], int compon
     put_symbol(s, &s->dc_codes[t], size, diff, size);
 
     for (int i = 1; i < 64; i++) {
-        int32_t level = clamp_level(levels[ZIGZAG_SCAN[i]], -1023, 1023);
+        int32_t level = clamp_level(levels[limgi_ZIGZAG_SCAN[i]], -1023, 1023);
         if (level == 0) { run++; continue; }
         for (; run > 15; run -= 16) put_symbol(s, &s->ac_codes[t], 0xF0, 0, 0);
         size = bit_width((uint32_t)abs(level));
@@ -252,30 +252,30 @@ static void encode_block(jpeg_stream_t *s, const int32_t samples[64], int compon
 }
 
 /* Encodes one row of MCUs. Missing rows and columns replicate the edge. */
-static void encode_strip(jpeg_stream_t *s, const uint8_t *pixels, int32_t rows)
+static void encode_strip(limg_stream_t *s, const uint8_t *pixels, int32_t rows)
 {
     int32_t mcus = codec_ceil_div_pos(s->width, 8 * s->luma_x);
     int32_t block[64], cr[64];
 
-    for (int32_t m = 0; m < mcus && s->error == JPEG_SUCCESS; m++) {
+    for (int32_t m = 0; m < mcus && s->error == LIMG_SUCCESS; m++) {
         CODEC_YIELD_EVERY(m, 64);
         for (int y = 0; y < s->luma_y; y++) {
             for (int x = 0; x < s->luma_x; x++) {
                 if (s->components == 1)
-                    extract_luma_block_gray(pixels, s->width, rows, m, 0, block);
+                    limgi_extract_luma_block_gray(pixels, s->width, rows, m, 0, block);
                 else
-                    extract_luma_block_rgb(pixels, s->width, rows, m * s->luma_x + x, y, block);
+                    limgi_extract_luma_block_rgb(pixels, s->width, rows, m * s->luma_x + x, y, block);
                 encode_block(s, block, 0);
             }
         }
         if (s->components == 1) continue;
 
-        if (s->subsampling == JPEG_SUBSAMP_420)
-            extract_chroma_blocks_420(pixels, s->width, rows, m, 0, block, cr);
-        else if (s->subsampling == JPEG_SUBSAMP_422)
-            extract_chroma_blocks_422(pixels, s->width, rows, m, 0, block, cr);
+        if (s->subsampling == LIMG_SUBSAMP_420)
+            limgi_extract_chroma_blocks_420(pixels, s->width, rows, m, 0, block, cr);
+        else if (s->subsampling == LIMG_SUBSAMP_422)
+            limgi_extract_chroma_blocks_422(pixels, s->width, rows, m, 0, block, cr);
         else
-            extract_chroma_blocks_444(pixels, s->width, rows, m, 0, block, cr);
+            limgi_extract_chroma_blocks_444(pixels, s->width, rows, m, 0, block, cr);
         encode_block(s, block, 1);
         encode_block(s, cr, 2);
     }
@@ -283,67 +283,67 @@ static void encode_strip(jpeg_stream_t *s, const uint8_t *pixels, int32_t rows)
 
 /* ========== Public API ========== */
 
-jpeg_error_t jpeg_stream_open(int32_t width, int32_t height, jpeg_colorspace_t colorspace,
-                              const jpeg_params_t *params, jpeg_write_fn write, void *context,
-                              jpeg_stream_t **stream)
+limg_error_t limg_stream_open(int32_t width, int32_t height, limg_colorspace_t colorspace,
+                              const limg_params_t *params, limg_write_fn write, void *context,
+                              limg_stream_t **stream)
 {
     int32_t quant[2][64];
-    jpeg_stream_t *s;
+    limg_stream_t *s;
 
-    if (!stream) return JPEG_ERROR_NULL_POINTER;
+    if (!stream) return LIMG_ERROR_NULL_POINTER;
     *stream = NULL;
-    if (!params || !write) return JPEG_ERROR_NULL_POINTER;
+    if (!params || !write) return LIMG_ERROR_NULL_POINTER;
     if (width <= 0 || height <= 0 || width > JFIF_MAX_DIMENSION || height > JFIF_MAX_DIMENSION)
-        return JPEG_ERROR_INVALID_DIMENSIONS;
-    if (!jpeg_valid_colorspace(colorspace)) return JPEG_ERROR_INVALID_COLORSPACE;
-    if (!jpeg_valid_dct_method(params->dct_method) || params->dct_method == JPEG_DCT_IDENTITY)
-        return JPEG_ERROR_INVALID_METHOD;
-    if (!jpeg_valid_subsampling(params->subsampling)) return JPEG_ERROR_INVALID_SUBSAMPLING;
-    if (!jpeg_valid_quality_factor(params->quality_factor)) return JPEG_ERROR_INVALID_QUALITY;
+        return LIMG_ERROR_INVALID_DIMENSIONS;
+    if (!limgi_valid_colorspace(colorspace)) return LIMG_ERROR_INVALID_COLORSPACE;
+    if (!limgi_valid_dct_method(params->dct_method) || params->dct_method == LIMG_DCT_IDENTITY)
+        return LIMG_ERROR_INVALID_METHOD;
+    if (!limgi_valid_subsampling(params->subsampling)) return LIMG_ERROR_INVALID_SUBSAMPLING;
+    if (!limgi_valid_quality_factor(params->quality_factor)) return LIMG_ERROR_INVALID_QUALITY;
 
-    s = (jpeg_stream_t *)codec_alloc_zero_small_bytes(sizeof(*s));
-    if (!s) return JPEG_ERROR_ALLOCATION_FAILED;
+    s = (limg_stream_t *)codec_alloc_zero_small_bytes(sizeof(*s));
+    if (!s) return LIMG_ERROR_ALLOCATION_FAILED;
 
     s->width = width;
     s->height = height;
-    s->channels = s->components = colorspace == JPEG_COLORSPACE_GRAYSCALE ? 1 : 3;
-    s->subsampling = s->components == 1 ? JPEG_SUBSAMP_444 : params->subsampling;
-    s->luma_x = s->subsampling == JPEG_SUBSAMP_444 ? 1 : 2;
-    s->luma_y = s->subsampling == JPEG_SUBSAMP_420 ? 2 : 1;
-    s->dct = codec_forward_dct(params->dct_method);
+    s->channels = s->components = colorspace == LIMG_COLORSPACE_GRAYSCALE ? 1 : 3;
+    s->subsampling = s->components == 1 ? LIMG_SUBSAMP_444 : params->subsampling;
+    s->luma_x = s->subsampling == LIMG_SUBSAMP_444 ? 1 : 2;
+    s->luma_y = s->subsampling == LIMG_SUBSAMP_420 ? 2 : 1;
+    s->dct = limgi_forward_dct(params->dct_method);
     s->write = write;
     s->context = context;
 
-    scale_quant_table(Q50_LUMA, params->quality_factor, quant[0]);
-    scale_quant_table(Q50_CHROMA, params->quality_factor, quant[1]);
+    limgi_scale_quant_table(limgi_Q50_LUMA, params->quality_factor, quant[0]);
+    limgi_scale_quant_table(limgi_Q50_CHROMA, params->quality_factor, quant[1]);
     for (int t = 0; t < 2; t++) {
         for (int i = 0; i < 64; i++) {
             if (quant[t][i] > 255) quant[t][i] = 255;   /* baseline DQT is 8-bit */
-            if (params->flags & JPEG_FLAG_SKIP_QUANTIZATION) quant[t][i] = 1;
+            if (params->flags & LIMG_FLAG_SKIP_QUANTIZATION) quant[t][i] = 1;
         }
-        quant_reciprocals(quant[t], params->dct_method, s->reciprocal[t]);
+        limgi_quant_reciprocals(quant[t], params->dct_method, s->reciprocal[t]);
         build_huffman(&s->dc_codes[t], DC_BITS[t], DC_SYMBOLS);
         build_huffman(&s->ac_codes[t], AC_BITS[t], AC_SYMBOLS[t]);
     }
 
     write_headers(s, (const int32_t (*)[64])quant);
     *stream = s;
-    return JPEG_SUCCESS;
+    return LIMG_SUCCESS;
 }
 
-jpeg_error_t jpeg_stream_write_rows(jpeg_stream_t *s, const uint8_t *rows, size_t stride,
+limg_error_t limg_stream_write_rows(limg_stream_t *s, const uint8_t *rows, size_t stride,
                                     int32_t count)
 {
-    if (!s || !rows) return JPEG_ERROR_NULL_POINTER;
+    if (!s || !rows) return LIMG_ERROR_NULL_POINTER;
 
     size_t row_bytes = (size_t)s->width * (size_t)s->channels;
     int32_t mcu_rows = 8 * s->luma_y;
 
     if (stride == 0) stride = row_bytes;
     if (count < 0 || count > s->height - s->rows_received || stride < row_bytes)
-        return JPEG_ERROR_INVALID_DIMENSIONS;
+        return LIMG_ERROR_INVALID_DIMENSIONS;
 
-    while (count > 0 && s->error == JPEG_SUCCESS) {
+    while (count > 0 && s->error == LIMG_SUCCESS) {
         int32_t missing = s->height - s->rows_received;
         int32_t taken = missing < mcu_rows ? missing : mcu_rows;
 
@@ -352,7 +352,7 @@ jpeg_error_t jpeg_stream_write_rows(jpeg_stream_t *s, const uint8_t *rows, size_
         } else {
             if (!s->strip) {
                 s->strip = (uint8_t *)CODEC_MALLOC_SMALL(row_bytes * (size_t)mcu_rows);
-                if (!s->strip) return s->error = JPEG_ERROR_ALLOCATION_FAILED;
+                if (!s->strip) return s->error = LIMG_ERROR_ALLOCATION_FAILED;
             }
             taken = 1;
             memcpy(s->strip + row_bytes * (size_t)s->strip_rows, rows, row_bytes);
@@ -369,14 +369,14 @@ jpeg_error_t jpeg_stream_write_rows(jpeg_stream_t *s, const uint8_t *rows, size_
     return s->error;
 }
 
-jpeg_error_t jpeg_stream_close(jpeg_stream_t *s)
+limg_error_t limg_stream_close(limg_stream_t *s)
 {
-    jpeg_error_t error;
+    limg_error_t error;
 
-    if (!s) return JPEG_ERROR_NULL_POINTER;
-    if (s->error == JPEG_SUCCESS && s->rows_received < s->height)
-        s->error = JPEG_ERROR_INCOMPLETE_IMAGE;
-    if (s->error == JPEG_SUCCESS) {
+    if (!s) return LIMG_ERROR_NULL_POINTER;
+    if (s->error == LIMG_SUCCESS && s->rows_received < s->height)
+        s->error = LIMG_ERROR_INCOMPLETE_IMAGE;
+    if (s->error == LIMG_SUCCESS) {
         if (s->bit_count > 0) put_bits(s, 0x7F >> (s->bit_count - 1), 8 - s->bit_count);
         put_u16(s, 0xFFD9);
         flush_buffer(s);
@@ -387,18 +387,18 @@ jpeg_error_t jpeg_stream_close(jpeg_stream_t *s)
     return error;
 }
 
-jpeg_error_t jpeg_encode_jfif(const jpeg_image_t *image, const jpeg_params_t *params,
-                              jpeg_write_fn write, void *context)
+limg_error_t limg_jfif_encode(const limg_image_t *image, const limg_params_t *params,
+                              limg_write_fn write, void *context)
 {
-    jpeg_stream_t *s;
-    jpeg_error_t error;
+    limg_stream_t *s;
+    limg_error_t error;
 
-    if (!image || !image->data) return JPEG_ERROR_NULL_POINTER;
-    error = jpeg_stream_open(image->width, image->height, image->colorspace, params,
+    if (!image || !image->data) return LIMG_ERROR_NULL_POINTER;
+    error = limg_stream_open(image->width, image->height, image->colorspace, params,
                              write, context, &s);
-    if (error != JPEG_SUCCESS) return error;
-    jpeg_stream_write_rows(s, image->data, 0, image->height);
-    return jpeg_stream_close(s);        /* also reports a failed write_rows */
+    if (error != LIMG_SUCCESS) return error;
+    limg_stream_write_rows(s, image->data, 0, image->height);
+    return limg_stream_close(s);        /* also reports a failed write_rows */
 }
 
 typedef struct {
@@ -416,17 +416,17 @@ static int write_to_memory(void *context, const uint8_t *data, size_t length)
     return 0;
 }
 
-jpeg_error_t jpeg_encode_jfif_buffer(const jpeg_image_t *image, const jpeg_params_t *params,
+limg_error_t limg_jfif_encode_buffer(const limg_image_t *image, const limg_params_t *params,
                                      uint8_t *out, size_t capacity, size_t *length)
 {
     memory_sink_t sink = {out, capacity, 0};
-    jpeg_error_t error;
+    limg_error_t error;
 
-    if (!length) return JPEG_ERROR_NULL_POINTER;
+    if (!length) return LIMG_ERROR_NULL_POINTER;
     *length = 0;
-    if (!out && capacity > 0) return JPEG_ERROR_NULL_POINTER;
-    error = jpeg_encode_jfif(image, params, write_to_memory, &sink);
-    if (error != JPEG_SUCCESS) return error;
+    if (!out && capacity > 0) return LIMG_ERROR_NULL_POINTER;
+    error = limg_jfif_encode(image, params, write_to_memory, &sink);
+    if (error != LIMG_SUCCESS) return error;
     *length = sink.length;
-    return sink.length <= capacity ? JPEG_SUCCESS : JPEG_ERROR_BUFFER_TOO_SMALL;
+    return sink.length <= capacity ? LIMG_SUCCESS : LIMG_ERROR_BUFFER_TOO_SMALL;
 }

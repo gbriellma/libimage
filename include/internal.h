@@ -17,7 +17,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include "jpeg_codec.h"
+#include "libimage.h"
 
 /* Large buffers prefer PSRAM on ESP32 and fall back to internal RAM, so that
  * boards without PSRAM still work with images that fit. */
@@ -67,81 +67,81 @@ static inline void *codec_alloc_zero_small_bytes(size_t bytes)
 #define APPROX_IDCT_SCALE {3, 4, 6, 4, 3, 4, 6, 4}
 
 /* ========== Quantization tables (JPEG standard Q=50) ========== */
-extern const int32_t Q50_LUMA[64];
-extern const int32_t Q50_CHROMA[64];
-/* ZIGZAG_ORDER[raster_pos] = zigzag_pos  - raster→zigzag mapping (Python/reference) */
-extern const int32_t ZIGZAG_ORDER[64];
-/* ZIGZAG_SCAN[zigzag_pos]  = raster_pos  - zigzag→raster mapping (RLE pipeline) */
-extern const int32_t ZIGZAG_SCAN[64];
+extern const int32_t limgi_Q50_LUMA[64];
+extern const int32_t limgi_Q50_CHROMA[64];
+/* limgi_ZIGZAG_ORDER[raster_pos] = zigzag_pos  - raster→zigzag mapping (Python/reference) */
+extern const int32_t limgi_ZIGZAG_ORDER[64];
+/* limgi_ZIGZAG_SCAN[zigzag_pos]  = raster_pos  - zigzag→raster mapping (RLE pipeline) */
+extern const int32_t limgi_ZIGZAG_SCAN[64];
 
 /* ========== DCT Functions - Loeffler Algorithm ========== */
-void dct_loeffler_1d(const int32_t *input, int32_t *output);
-void idct_loeffler_1d(const int32_t *input, int32_t *output);
-void dct_loeffler_2d(const int32_t *input, int32_t *output);
-void idct_loeffler_2d(const int32_t *input, int32_t *output);
+void limgi_dct_loeffler_1d(const int32_t *input, int32_t *output);
+void limgi_idct_loeffler_1d(const int32_t *input, int32_t *output);
+void limgi_dct_loeffler_2d(const int32_t *input, int32_t *output);
+void limgi_idct_loeffler_2d(const int32_t *input, int32_t *output);
 
 /* ========== DCT Functions - Matrix Multiplication ========== */
-void dct_matrix_1d(const int32_t *input, int32_t *output);
-void idct_matrix_1d(const int32_t *input, int32_t *output);
-void idct_matrix_legacy_2d(const int32_t *in, int32_t *out);
-void idct_loeffler_legacy_2d(const int32_t *in, int32_t *out);
-void dct_matrix_2d(const int32_t *input, int32_t *output);
-void idct_matrix_2d(const int32_t *input, int32_t *output);
+void limgi_dct_matrix_1d(const int32_t *input, int32_t *output);
+void limgi_idct_matrix_1d(const int32_t *input, int32_t *output);
+void limgi_idct_matrix_legacy_2d(const int32_t *in, int32_t *out);
+void limgi_idct_loeffler_legacy_2d(const int32_t *in, int32_t *out);
+void limgi_dct_matrix_2d(const int32_t *input, int32_t *output);
+void limgi_idct_matrix_2d(const int32_t *input, int32_t *output);
 
 /* ========== DCT Functions - RDCT (Cintra-Bayer 2011) ========== */
-void dct_rdct_2d(const int32_t *input, int32_t *output);
-void idct_rdct_2d(const int32_t *input, int32_t *output);
-void idct_rdct_legacy_2d(const int32_t *input, int32_t *output);
+void limgi_dct_rdct_2d(const int32_t *input, int32_t *output);
+void limgi_idct_rdct_2d(const int32_t *input, int32_t *output);
+void limgi_idct_rdct_legacy_2d(const int32_t *input, int32_t *output);
 
 /* ========== DCT Functions - Silveira et al. 2022 ========== */
-void dct_silveira_j3_2d(const int32_t *input, int32_t *output);
-void idct_silveira_j3_2d(const int32_t *input, int32_t *output);
-void idct_silveira_j3_legacy_2d(const int32_t *input, int32_t *output);
-void dct_silveira_j7_2d(const int32_t *input, int32_t *output);
-void idct_silveira_j7_2d(const int32_t *input, int32_t *output);
-void idct_silveira_j7_legacy_2d(const int32_t *input, int32_t *output);
+void limgi_dct_silveira_j3_2d(const int32_t *input, int32_t *output);
+void limgi_idct_silveira_j3_2d(const int32_t *input, int32_t *output);
+void limgi_idct_silveira_j3_legacy_2d(const int32_t *input, int32_t *output);
+void limgi_dct_silveira_j7_2d(const int32_t *input, int32_t *output);
+void limgi_idct_silveira_j7_2d(const int32_t *input, int32_t *output);
+void limgi_idct_silveira_j7_legacy_2d(const int32_t *input, int32_t *output);
 
 /* ========== DCT Functions - Identity Transform ========== */
-void dct_identity_2d(const int32_t *input, int32_t *output);
-void idct_identity_2d(const int32_t *input, int32_t *output);
+void limgi_dct_identity_2d(const int32_t *input, int32_t *output);
+void limgi_idct_identity_2d(const int32_t *input, int32_t *output);
 
 /* Forward 2-D kernel of a valid method. */
-void (*codec_forward_dct(jpeg_dct_method_t method))(const int32_t *, int32_t *);
+void (*limgi_forward_dct(limg_dct_method_t method))(const int32_t *, int32_t *);
 
 /* ========== Quantization Functions ========== */
 /* Largest dequantized magnitude. 8-bit samples produce at most 2^15 (j=7 DC),
  * plus half a quantization step at k = 32: below 2^17. */
 #define DEQUANT_LIMIT (1 << 18)
-void quantize(const int32_t dct_block[64], const int32_t quant_table[64],
+void limgi_quantize(const int32_t dct_block[64], const int32_t quant_table[64],
               int32_t output[64]);
-void dequantize(const int32_t quant_block[64], const int32_t quant_table[64],
+void limgi_dequantize(const int32_t quant_block[64], const int32_t quant_table[64],
                 int32_t output[64]);
-void legacy_quant_table(const int32_t base[64], float k, jpeg_dct_method_t method, int32_t output[64]);
-void scale_quant_table(const int32_t base_table[64], float k,
+void limgi_legacy_quant_table(const int32_t base[64], float k, limg_dct_method_t method, int32_t output[64]);
+void limgi_scale_quant_table(const int32_t base_table[64], float k,
                        int32_t output[64]);
 
 
-void apply_approx_norm_correction(int32_t quant_table[64]);
-void apply_class_norm_correction(int32_t *quant_table, int j);
+void limgi_apply_approx_norm_correction(int32_t quant_table[64]);
+void limgi_apply_class_norm_correction(int32_t *quant_table, int j);
 
 /* Quantization by the exact step q * norm_i * norm_j, not rounded to an
  * integer, so that the levels match the plain q that a .jpg file declares. */
-void quant_reciprocals(const int32_t quant_table[64], jpeg_dct_method_t method,
+void limgi_quant_reciprocals(const int32_t quant_table[64], limg_dct_method_t method,
                        uint32_t reciprocals[64]);
-void quantize_reciprocal(const int32_t dct_block[64], const uint32_t reciprocals[64],
+void limgi_quantize_reciprocal(const int32_t dct_block[64], const uint32_t reciprocals[64],
                          int32_t output[64]);
 
 /* ========== Color Space Conversion (ITU-R BT.601) ========== */
-void rgb_to_ycbcr(uint8_t r, uint8_t g, uint8_t b,
+void limgi_rgb_to_ycbcr(uint8_t r, uint8_t g, uint8_t b,
                   int32_t *y, int32_t *cb, int32_t *cr);
-void ycbcr_to_rgb(int32_t y, int32_t cb, int32_t cr,
+void limgi_ycbcr_to_rgb(int32_t y, int32_t cb, int32_t cr,
                   uint8_t *r, uint8_t *g, uint8_t *b);
 
-void rgb_to_ycbcr_batch(const uint8_t *rgb, int32_t *y, int32_t *cb, int32_t *cr, int n);
-void ycbcr_to_rgb_batch(const int32_t *y, const int32_t *cb, const int32_t *cr,
+void limgi_rgb_to_ycbcr_batch(const uint8_t *rgb, int32_t *y, int32_t *cb, int32_t *cr, int n);
+void limgi_ycbcr_to_rgb_batch(const int32_t *y, const int32_t *cb, const int32_t *cr,
                         uint8_t *rgb, int n);
 
-void convert_rgb565_to_rgb888(const uint16_t *buffer_565,
+void limgi_convert_rgb565_to_rgb888(const uint16_t *buffer_565,
                               uint8_t *buffer_out_rgb,
                               int width, int height);
 
@@ -160,23 +160,23 @@ static inline int32_t clamp_chroma(int32_t value) {
 }
 
 /* Validate enum ranges */
-static inline int jpeg_valid_dct_method(int m) {
-    return m >= JPEG_DCT_LOEFFLER && m <= JPEG_DCT_IDENTITY;
+static inline int limgi_valid_dct_method(int m) {
+    return m >= LIMG_DCT_LOEFFLER && m <= LIMG_DCT_IDENTITY;
 }
-static inline int jpeg_method_to_class_j(int m) {
+static inline int limgi_method_to_class_j(int m) {
     switch (m) {
-        case JPEG_DCT_SILVEIRA_J3: return 3;
-        case JPEG_DCT_SILVEIRA_J7: return 7;
+        case LIMG_DCT_SILVEIRA_J3: return 3;
+        case LIMG_DCT_SILVEIRA_J7: return 7;
         default: return -1;
     }
 }
-static inline int jpeg_valid_colorspace(int c) {
-    return c == JPEG_COLORSPACE_RGB || c == JPEG_COLORSPACE_GRAYSCALE;
+static inline int limgi_valid_colorspace(int c) {
+    return c == LIMG_COLORSPACE_RGB || c == LIMG_COLORSPACE_GRAYSCALE;
 }
-static inline int jpeg_valid_subsampling(int s) {
-    return s >= JPEG_SUBSAMP_444 && s <= JPEG_SUBSAMP_420;
+static inline int limgi_valid_subsampling(int s) {
+    return s >= LIMG_SUBSAMP_444 && s <= LIMG_SUBSAMP_420;
 }
-static inline int jpeg_valid_quality_factor(float q) {
+static inline int limgi_valid_quality_factor(float q) {
     /* The upper bound keeps dequantized coefficients of valid streams below
      * DEQUANT_LIMIT. The experimental range is 0.1 to 0.8. */
     return isfinite(q) && q > 0.0f && q <= 32.0f;
@@ -211,27 +211,27 @@ static inline int32_t codec_div_round_symm(int32_t num, int32_t den) {
 }
 
 static inline int codec_compute_block_geometry(int32_t width, int32_t height,
-                                               jpeg_colorspace_t colorspace,
-                                               jpeg_subsampling_t subsampling,
+                                               limg_colorspace_t colorspace,
+                                               limg_subsampling_t subsampling,
                                                int32_t *bx_out, int32_t *by_out,
                                                int32_t *num_luma_out, int32_t *num_chroma_out) {
     int32_t bx, by, num_luma, num_chroma;
 
-    if (!jpeg_valid_colorspace(colorspace) || !jpeg_valid_subsampling(subsampling)) return 0;
+    if (!limgi_valid_colorspace(colorspace) || !limgi_valid_subsampling(subsampling)) return 0;
     if (width <= 0 || height <= 0) return 0;
 
     bx = codec_ceil_div_pos(width, 8);
     by = codec_ceil_div_pos(height, 8);
     if (!codec_checked_mul_i32(bx, by, &num_luma)) return 0;
 
-    if (colorspace == JPEG_COLORSPACE_GRAYSCALE) {
+    if (colorspace == LIMG_COLORSPACE_GRAYSCALE) {
         num_chroma = 0;
-        subsampling = JPEG_SUBSAMP_444;
-    } else if (subsampling == JPEG_SUBSAMP_420) {
+        subsampling = LIMG_SUBSAMP_444;
+    } else if (subsampling == LIMG_SUBSAMP_420) {
         int32_t mcx = codec_ceil_div_pos(width, 16);
         int32_t mcy = codec_ceil_div_pos(height, 16);
         if (!codec_checked_mul_i32(mcx, mcy, &num_chroma)) return 0;
-    } else if (subsampling == JPEG_SUBSAMP_422) {
+    } else if (subsampling == LIMG_SUBSAMP_422) {
         int32_t mcx = codec_ceil_div_pos(width, 16);
         if (!codec_checked_mul_i32(mcx, by, &num_chroma)) return 0;
     } else {
@@ -246,56 +246,56 @@ static inline int codec_compute_block_geometry(int32_t width, int32_t height,
 }
 
 /* ========== Zigzag + RLE ========== */
-void jpeg_zigzag_scan(const int32_t block[64], int32_t output[64]);
-void jpeg_zigzag_unscan(const int32_t zigzag[64], int32_t output[64]);
+void limg_zigzag_scan(const int32_t block[64], int32_t output[64]);
+void limg_zigzag_unscan(const int32_t zigzag[64], int32_t output[64]);
 
-int32_t jpeg_rle_encode(const int32_t *quantized, int32_t num_blocks,
+int32_t limg_rle_encode(const int32_t *quantized, int32_t num_blocks,
                         uint8_t *output, int32_t max_len);
-int32_t jpeg_rle_decode(const uint8_t *input, int32_t input_len,
+int32_t limg_rle_decode(const uint8_t *input, int32_t input_len,
                         int32_t *quantized, int32_t num_blocks);
-float jpeg_count_zeros_pct(const int32_t *quantized, int32_t num_blocks);
+float limg_count_zeros_pct(const int32_t *quantized, int32_t num_blocks);
 
 /* ========== Block extraction and reconstruction (legacy, for compatibility) ========== */
-int extract_blocks(const int32_t *channel, int32_t width, int32_t height,
+int limgi_extract_blocks(const int32_t *channel, int32_t width, int32_t height,
                    int32_t **blocks, int32_t *num_blocks);
-int reconstruct_channel(const int32_t *blocks, int32_t num_blocks,
+int limgi_reconstruct_channel(const int32_t *blocks, int32_t num_blocks,
                         int32_t width, int32_t height, int32_t *channel);
 
 /* ========== Block-based pixel extraction (v2 pipeline) ========== */
 
-void extract_luma_block_rgb(const uint8_t *rgb, int32_t width, int32_t height,
+void limgi_extract_luma_block_rgb(const uint8_t *rgb, int32_t width, int32_t height,
                             int32_t bx, int32_t by, int32_t block[64]);
 
-void extract_luma_block_gray(const uint8_t *gray, int32_t width, int32_t height,
+void limgi_extract_luma_block_gray(const uint8_t *gray, int32_t width, int32_t height,
                              int32_t bx, int32_t by, int32_t block[64]);
 
-void extract_chroma_blocks_444(const uint8_t *rgb, int32_t width, int32_t height,
+void limgi_extract_chroma_blocks_444(const uint8_t *rgb, int32_t width, int32_t height,
                                int32_t bx, int32_t by,
                                int32_t cb_block[64], int32_t cr_block[64]);
 
-void extract_chroma_blocks_420(const uint8_t *rgb, int32_t width, int32_t height,
+void limgi_extract_chroma_blocks_420(const uint8_t *rgb, int32_t width, int32_t height,
                                int32_t mcx, int32_t mcy,
                                int32_t cb_block[64], int32_t cr_block[64]);
 
-void extract_chroma_blocks_422(const uint8_t *rgb, int32_t width, int32_t height,
+void limgi_extract_chroma_blocks_422(const uint8_t *rgb, int32_t width, int32_t height,
                                int32_t mcx, int32_t mcy,
                                int32_t cb_block[64], int32_t cr_block[64]);
 
-void write_block_to_rgb(uint8_t *rgb, int32_t width, int32_t height,
+void limgi_write_block_to_rgb(uint8_t *rgb, int32_t width, int32_t height,
                         int32_t bx, int32_t by,
                         const int32_t y_block[64],
                         const int32_t cb_block[64],
                         const int32_t cr_block[64]);
 
-void write_block_to_gray(uint8_t *gray, int32_t width, int32_t height,
+void limgi_write_block_to_gray(uint8_t *gray, int32_t width, int32_t height,
                          int32_t bx, int32_t by,
                          const int32_t y_block[64]);
 
-void upsample_chroma_420(const int32_t chroma_8x8[64],
+void limgi_upsample_chroma_420(const int32_t chroma_8x8[64],
                          int32_t out_tl[64], int32_t out_tr[64],
                          int32_t out_bl[64], int32_t out_br[64]);
 
-void upsample_chroma_422(const int32_t chroma_8x8[64],
+void limgi_upsample_chroma_422(const int32_t chroma_8x8[64],
                          int32_t out_left[64], int32_t out_right[64]);
 
 #endif /* INTERNAL_H */

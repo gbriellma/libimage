@@ -9,13 +9,13 @@
  * - Memory management
  */
 
-#include "jpeg_codec.h"
+#include "libimage.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 
 /* Calculate PSNR between two images */
-double calculate_psnr(const jpeg_image_t *orig, const jpeg_image_t *recon) {
+double calculate_psnr(const limg_image_t *orig, const limg_image_t *recon) {
     double mse = 0.0;
     int total = orig->width * orig->height * 3;
     
@@ -30,13 +30,13 @@ double calculate_psnr(const jpeg_image_t *orig, const jpeg_image_t *recon) {
 }
 
 /* Create a gradient test image */
-jpeg_image_t* create_gradient_image(int width, int height) {
-    jpeg_image_t *img = (jpeg_image_t*)calloc(1, sizeof(jpeg_image_t));
+limg_image_t* create_gradient_image(int width, int height) {
+    limg_image_t *img = (limg_image_t*)calloc(1, sizeof(limg_image_t));
     if (!img) return NULL;
     
     img->width = width;
     img->height = height;
-    img->colorspace = JPEG_COLORSPACE_RGB;
+    img->colorspace = LIMG_COLORSPACE_RGB;
     img->data = (uint8_t*)calloc(width * height * 3, sizeof(uint8_t));
     
     if (!img->data) {
@@ -65,7 +65,7 @@ void example_basic_compression(void) {
     printf("╚═══════════════════════════════════════════════════════╝\n\n");
     
     /* Create test image */
-    jpeg_image_t *original = create_gradient_image(64, 64);
+    limg_image_t *original = create_gradient_image(64, 64);
     if (!original) {
         printf("✗ Failed to create image\n");
         return;
@@ -73,31 +73,31 @@ void example_basic_compression(void) {
     printf("✓ Created 64x64 gradient image\n");
     
     /* Set compression parameters */
-    jpeg_params_t params;
+    limg_params_t params = {0};
     params.quality_factor = 2.0;
-    params.dct_method = JPEG_DCT_LOEFFLER;
-    params.subsampling = JPEG_SUBSAMP_444;
+    params.dct_method = LIMG_DCT_LOEFFLER;
+    params.subsampling = LIMG_SUBSAMP_444;
     params.flags = 0;
     
     /* Compress */
-    jpeg_compressed_t *compressed = NULL;
-    jpeg_error_t err = jpeg_compress(original, &params, &compressed);
+    limg_compressed_t *compressed = NULL;
+    limg_error_t err = limg_compress(original, &params, &compressed);
     
-    if (err != JPEG_SUCCESS) {
-        printf("✗ Compression failed: %s\n", jpeg_error_string(err));
-        jpeg_free_image(original);
+    if (err != LIMG_SUCCESS) {
+        printf("✗ Compression failed: %s\n", limg_error_string(err));
+        limg_free_image(original);
         return;
     }
     printf("✓ Compressed with Loeffler DCT (k=%.1f)\n", params.quality_factor);
     
     /* Decompress */
-    jpeg_image_t *reconstructed = NULL;
-    err = jpeg_decompress(compressed, &reconstructed);
+    limg_image_t *reconstructed = NULL;
+    err = limg_decompress(compressed, &reconstructed);
     
-    if (err != JPEG_SUCCESS) {
-        printf("✗ Decompression failed: %s\n", jpeg_error_string(err));
-        jpeg_free_compressed(compressed);
-        jpeg_free_image(original);
+    if (err != LIMG_SUCCESS) {
+        printf("✗ Decompression failed: %s\n", limg_error_string(err));
+        limg_free_compressed(compressed);
+        limg_free_image(original);
         return;
     }
     printf("✓ Decompressed successfully\n");
@@ -109,9 +109,9 @@ void example_basic_compression(void) {
     printf("  Blocks: %d\n", compressed->num_blocks_y);
     
     /* Cleanup */
-    jpeg_free_image(original);
-    jpeg_free_image(reconstructed);
-    jpeg_free_compressed(compressed);
+    limg_free_image(original);
+    limg_free_image(reconstructed);
+    limg_free_compressed(compressed);
 }
 
 /* Example 2: Quality factor comparison */
@@ -120,7 +120,7 @@ void example_quality_comparison(void) {
     printf("║        Example 2: Quality Factor Comparison          ║\n");
     printf("╚═══════════════════════════════════════════════════════╝\n\n");
     
-    jpeg_image_t *original = create_gradient_image(64, 64);
+    limg_image_t *original = create_gradient_image(64, 64);
     if (!original) return;
     
     float k_values[] = {1.0, 2.0, 4.0, 8.0};
@@ -129,17 +129,17 @@ void example_quality_comparison(void) {
     printf("-------------|--------------|-------------\n");
     
     for (int i = 0; i < 4; i++) {
-        jpeg_params_t params;
+        limg_params_t params = {0};
         params.quality_factor = k_values[i];
-        params.dct_method = JPEG_DCT_LOEFFLER;
-        params.subsampling = JPEG_SUBSAMP_444;
+        params.dct_method = LIMG_DCT_LOEFFLER;
+        params.subsampling = LIMG_SUBSAMP_444;
         params.flags = 0;
         
-        jpeg_compressed_t *compressed = NULL;
-        jpeg_compress(original, &params, &compressed);
+        limg_compressed_t *compressed = NULL;
+        limg_compress(original, &params, &compressed);
         
-        jpeg_image_t *reconstructed = NULL;
-        jpeg_decompress(compressed, &reconstructed);
+        limg_image_t *reconstructed = NULL;
+        limg_decompress(compressed, &reconstructed);
         
         double psnr = calculate_psnr(original, reconstructed);
         
@@ -151,11 +151,11 @@ void example_quality_comparison(void) {
         
         printf("%-12.1f | %12.2f | %12s\n", k_values[i], psnr, quality);
         
-        jpeg_free_image(reconstructed);
-        jpeg_free_compressed(compressed);
+        limg_free_image(reconstructed);
+        limg_free_compressed(compressed);
     }
     
-    jpeg_free_image(original);
+    limg_free_image(original);
 }
 
 /* Example 3: DCT method comparison */
@@ -164,7 +164,7 @@ void example_method_comparison(void) {
     printf("║        Example 3: DCT Method Comparison              ║\n");
     printf("╚═══════════════════════════════════════════════════════╝\n\n");
     
-    jpeg_image_t *original = create_gradient_image(64, 64);
+    limg_image_t *original = create_gradient_image(64, 64);
     if (!original) return;
     
     const char *method_names[] = {
@@ -174,45 +174,45 @@ void example_method_comparison(void) {
         "Silveira j=3",
         "Silveira j=7",
     };
-    jpeg_dct_method_t methods[] = {
-        JPEG_DCT_LOEFFLER,
-        JPEG_DCT_MATRIX,
-        JPEG_DCT_RDCT,
-        JPEG_DCT_SILVEIRA_J3,
-        JPEG_DCT_SILVEIRA_J7,
+    limg_dct_method_t methods[] = {
+        LIMG_DCT_LOEFFLER,
+        LIMG_DCT_MATRIX,
+        LIMG_DCT_RDCT,
+        LIMG_DCT_SILVEIRA_J3,
+        LIMG_DCT_SILVEIRA_J7,
     };
     
     printf("%-12s | %12s | %15s\n", "Method", "PSNR (dB)", "Multiplications");
     printf("-------------|--------------|----------------\n");
     
     for (int i = 0; i < 5; i++) {
-        jpeg_params_t params;
+        limg_params_t params = {0};
         params.quality_factor = 2.0;
         params.dct_method = methods[i];
-        params.subsampling = JPEG_SUBSAMP_444;
+        params.subsampling = LIMG_SUBSAMP_444;
         params.flags = 0;
         
-        jpeg_compressed_t *compressed = NULL;
-        jpeg_compress(original, &params, &compressed);
+        limg_compressed_t *compressed = NULL;
+        limg_compress(original, &params, &compressed);
         
-        jpeg_image_t *reconstructed = NULL;
-        jpeg_decompress(compressed, &reconstructed);
+        limg_image_t *reconstructed = NULL;
+        limg_decompress(compressed, &reconstructed);
         
         double psnr = calculate_psnr(original, reconstructed);
         
         const char *mults;
-        if (methods[i] == JPEG_DCT_LOEFFLER) mults = "11";
-        else if (methods[i] == JPEG_DCT_MATRIX) mults = "64";
-        else if (methods[i] == JPEG_DCT_SILVEIRA_J7) mults = "0 + doublings";
+        if (methods[i] == LIMG_DCT_LOEFFLER) mults = "11";
+        else if (methods[i] == LIMG_DCT_MATRIX) mults = "64";
+        else if (methods[i] == LIMG_DCT_SILVEIRA_J7) mults = "0 + doublings";
         else mults = "0";
         
         printf("%-12s | %12.2f | %15s\n", method_names[i], psnr, mults);
         
-        jpeg_free_image(reconstructed);
-        jpeg_free_compressed(compressed);
+        limg_free_image(reconstructed);
+        limg_free_compressed(compressed);
     }
     
-    jpeg_free_image(original);
+    limg_free_image(original);
 }
 
 /* Example 4: Error handling */
@@ -222,46 +222,46 @@ void example_error_handling(void) {
     printf("╚═══════════════════════════════════════════════════════╝\n\n");
     
     /* Test 1: Null pointer */
-    jpeg_compressed_t *comp = NULL;
-    jpeg_error_t err = jpeg_compress(NULL, NULL, &comp);
-    printf("Test 1 - Null pointer: %s ", jpeg_error_string(err));
-    if (err == JPEG_ERROR_NULL_POINTER) printf("✓\n");
+    limg_compressed_t *comp = NULL;
+    limg_error_t err = limg_compress(NULL, NULL, &comp);
+    printf("Test 1 - Null pointer: %s ", limg_error_string(err));
+    if (err == LIMG_ERROR_NULL_POINTER) printf("✓\n");
     else printf("✗\n");
     
     /* Test 2: Invalid dimensions */
-    jpeg_image_t invalid_img;
+    limg_image_t invalid_img;
     uint8_t pixel[3] = {0};
     invalid_img.width = -1;
     invalid_img.height = 0;
-    invalid_img.colorspace = JPEG_COLORSPACE_RGB;
+    invalid_img.colorspace = LIMG_COLORSPACE_RGB;
     invalid_img.data = pixel;
     
-    jpeg_params_t params;
+    limg_params_t params = {0};
     params.quality_factor = 2.0;
-    params.dct_method = JPEG_DCT_LOEFFLER;
-    params.subsampling = JPEG_SUBSAMP_444;
+    params.dct_method = LIMG_DCT_LOEFFLER;
+    params.subsampling = LIMG_SUBSAMP_444;
     params.flags = 0;
     
-    err = jpeg_compress(&invalid_img, &params, &comp);
-    printf("Test 2 - Invalid dimensions: %s ", jpeg_error_string(err));
-    if (err == JPEG_ERROR_INVALID_DIMENSIONS) printf("✓\n");
+    err = limg_compress(&invalid_img, &params, &comp);
+    printf("Test 2 - Invalid dimensions: %s ", limg_error_string(err));
+    if (err == LIMG_ERROR_INVALID_DIMENSIONS) printf("✓\n");
     else printf("✗\n");
     
     /* Test 3: Successful operation */
-    jpeg_image_t *valid_img = create_gradient_image(8, 8);
-    err = jpeg_compress(valid_img, &params, &comp);
-    printf("Test 3 - Valid compression: %s ", jpeg_error_string(err));
-    if (err == JPEG_SUCCESS) printf("✓\n");
+    limg_image_t *valid_img = create_gradient_image(8, 8);
+    err = limg_compress(valid_img, &params, &comp);
+    printf("Test 3 - Valid compression: %s ", limg_error_string(err));
+    if (err == LIMG_SUCCESS) printf("✓\n");
     else printf("✗\n");
     
-    if (comp) jpeg_free_compressed(comp);
-    jpeg_free_image(valid_img);
+    if (comp) limg_free_compressed(comp);
+    limg_free_image(valid_img);
 }
 
 int main(void) {
     printf("╔═══════════════════════════════════════════════════════╗\n");
     printf("║     JPEG Codec Library - Usage Examples              ║\n");
-    printf("║     Version: %s                                  ║\n", jpeg_version());
+    printf("║     Version: %s                                  ║\n", limg_version());
     printf("╚═══════════════════════════════════════════════════════╝\n");
     
     example_basic_compression();

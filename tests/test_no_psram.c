@@ -4,7 +4,7 @@
  */
 
 #include "esp_heap_caps.h"
-#include "jpeg_codec.h"
+#include "libimage.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -57,18 +57,18 @@ size_t heap_caps_get_largest_free_block(uint32_t caps) { (void)caps; return 0; }
 static int round_trip(void)
 {
     static uint8_t pixels[40 * 24 * 3];
-    jpeg_image_t image = {40, 24, JPEG_COLORSPACE_RGB, pixels};
-    jpeg_params_t params = {0.5f, JPEG_DCT_SILVEIRA_J7, JPEG_SUBSAMP_420, 0};
-    jpeg_compressed_t *comp = NULL;
-    jpeg_image_t *out = NULL;
+    limg_image_t image = {40, 24, LIMG_COLORSPACE_RGB, pixels};
+    limg_params_t params = {0.5f, LIMG_DCT_SILVEIRA_J7, LIMG_SUBSAMP_420, 0};
+    limg_compressed_t *comp = NULL;
+    limg_image_t *out = NULL;
     int ok;
 
     for (size_t i = 0; i < sizeof(pixels); i++) pixels[i] = (uint8_t)(i / 12);
     g_psram_allocs = g_internal_allocs = 0;
-    ok = jpeg_compress(&image, &params, &comp) == JPEG_SUCCESS &&
-         jpeg_decompress(comp, &out) == JPEG_SUCCESS;
-    jpeg_free_image(out);
-    jpeg_free_compressed(comp);
+    ok = limg_compress(&image, &params, &comp) == LIMG_SUCCESS &&
+         limg_decompress(comp, &out) == LIMG_SUCCESS;
+    limg_free_image(out);
+    limg_free_compressed(comp);
     return ok;
 }
 

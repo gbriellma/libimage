@@ -2,8 +2,8 @@
 libimage_wrapper.py - Python ctypes wrapper for the canonical int32 libimage codec.
 
 API notes:
-  - jpeg_params_t uses subsampling + flags
-  - jpeg_compressed_t persists colorspace, subsampling and flags
+  - limg_params_t uses subsampling + flags
+  - limg_compressed_t persists colorspace, subsampling and flags
   - frame transport uses a 6-byte header [0xA7][version][len_be32]
   - decode context for frames is supplied by the caller
   - Grayscale: cb/cr pointers may be NULL
@@ -29,53 +29,53 @@ from pathlib import Path
 
 # ======================== C Enum Values ========================
 
-JPEG_SUCCESS = 0
-JPEG_ERROR_NULL_POINTER = -1
-JPEG_ERROR_INVALID_DIMENSIONS = -2
-JPEG_ERROR_ALLOCATION_FAILED = -3
-JPEG_ERROR_INVALID_METHOD = -4
-JPEG_ERROR_INVALID_COLORSPACE = -5
-JPEG_ERROR_INVALID_FRAME = -6
-JPEG_ERROR_BUFFER_TOO_SMALL = -7
-JPEG_ERROR_INVALID_SUBSAMPLING = -8
-JPEG_ERROR_INVALID_QUALITY = -9
-JPEG_ERROR_WRITE_FAILED = -10
-JPEG_ERROR_INCOMPLETE_IMAGE = -11
-JPEG_ERROR_CHECKSUM = -12
+LIMG_SUCCESS = 0
+LIMG_ERROR_NULL_POINTER = -1
+LIMG_ERROR_INVALID_DIMENSIONS = -2
+LIMG_ERROR_ALLOCATION_FAILED = -3
+LIMG_ERROR_INVALID_METHOD = -4
+LIMG_ERROR_INVALID_COLORSPACE = -5
+LIMG_ERROR_INVALID_FRAME = -6
+LIMG_ERROR_BUFFER_TOO_SMALL = -7
+LIMG_ERROR_INVALID_SUBSAMPLING = -8
+LIMG_ERROR_INVALID_QUALITY = -9
+LIMG_ERROR_WRITE_FAILED = -10
+LIMG_ERROR_INCOMPLETE_IMAGE = -11
+LIMG_ERROR_CHECKSUM = -12
 
-JPEG_DCT_LOEFFLER = 0
-JPEG_DCT_MATRIX = 1
-JPEG_DCT_RDCT = 2
-JPEG_DCT_SILVEIRA_J3 = 3
-JPEG_DCT_SILVEIRA_J7 = 4
-JPEG_DCT_IDENTITY = 5
+LIMG_DCT_LOEFFLER = 0
+LIMG_DCT_MATRIX = 1
+LIMG_DCT_RDCT = 2
+LIMG_DCT_SILVEIRA_J3 = 3
+LIMG_DCT_SILVEIRA_J7 = 4
+LIMG_DCT_IDENTITY = 5
 
-JPEG_COLORSPACE_RGB = 0
-JPEG_COLORSPACE_GRAYSCALE = 1
+LIMG_COLORSPACE_RGB = 0
+LIMG_COLORSPACE_GRAYSCALE = 1
 
-JPEG_SUBSAMP_444 = 0
-JPEG_SUBSAMP_422 = 1
-JPEG_SUBSAMP_420 = 2
+LIMG_SUBSAMP_444 = 0
+LIMG_SUBSAMP_422 = 1
+LIMG_SUBSAMP_420 = 2
 
-JPEG_FRAME_HEADER_SIZE = 6
-JPEG_FRAME_V4_OVERHEAD = 30
-JPEG_FLAG_SKIP_QUANTIZATION = (1 << 0)
-JPEG_FLAG_KEEP_COEFFS = (1 << 1)
-JPEG_FLAG_LEGACY_DECODE = (1 << 2)
+LIMG_FRAME_HEADER_SIZE = 6
+LIMG_FRAME_V4_OVERHEAD = 30
+LIMG_FLAG_SKIP_QUANTIZATION = (1 << 0)
+LIMG_FLAG_KEEP_COEFFS = (1 << 1)
+LIMG_FLAG_LEGACY_DECODE = (1 << 2)
 
 DCT_METHOD_MAP = {
-    "loeffler":    JPEG_DCT_LOEFFLER,
-    "matrix":      JPEG_DCT_MATRIX,
-    "rdct":        JPEG_DCT_RDCT,
-    "silveira_j3": JPEG_DCT_SILVEIRA_J3,
-    "silveira_j7": JPEG_DCT_SILVEIRA_J7,
-    "identity":    JPEG_DCT_IDENTITY,
+    "loeffler":    LIMG_DCT_LOEFFLER,
+    "matrix":      LIMG_DCT_MATRIX,
+    "rdct":        LIMG_DCT_RDCT,
+    "silveira_j3": LIMG_DCT_SILVEIRA_J3,
+    "silveira_j7": LIMG_DCT_SILVEIRA_J7,
+    "identity":    LIMG_DCT_IDENTITY,
 }
 
 
 # ======================== C Struct Definitions (v2) ========================
 
-class _JpegImage(ctypes.Structure):
+class _Image(ctypes.Structure):
     _fields_ = [
         ("width",      ctypes.c_int32),
         ("height",     ctypes.c_int32),
@@ -84,7 +84,7 @@ class _JpegImage(ctypes.Structure):
     ]
 
 
-class _JpegParams(ctypes.Structure):
+class _Params(ctypes.Structure):
     _fields_ = [
         ("quality_factor", ctypes.c_float),
         ("dct_method",     ctypes.c_int32),
@@ -93,7 +93,7 @@ class _JpegParams(ctypes.Structure):
     ]
 
 
-class _JpegCompressed(ctypes.Structure):
+class _Compressed(ctypes.Structure):
     _fields_ = [
         ("width",               ctypes.c_int32),
         ("height",              ctypes.c_int32),
@@ -110,7 +110,7 @@ class _JpegCompressed(ctypes.Structure):
         ("cb_quantized",        ctypes.POINTER(ctypes.c_int32)),
         ("cr_coeffs",           ctypes.POINTER(ctypes.c_int32)),
         ("cr_quantized",        ctypes.POINTER(ctypes.c_int32)),
-        # profiling outputs written by jpeg_decompress (must match jpeg_codec.h)
+        # profiling outputs written by limg_decompress (must match libimage.h)
         ("dct_kernel_us",       ctypes.c_uint32),
         ("idct_kernel_us",      ctypes.c_uint32),
         ("dct_kernel_calls",    ctypes.c_uint32),
@@ -123,15 +123,15 @@ class _JpegCompressed(ctypes.Structure):
 def _block_counts(width, height, colorspace, subsampling):
     if not (0 < width <= 0x7fffffff and 0 < height <= 0x7fffffff):
         raise ValueError("Invalid image dimensions")
-    if colorspace not in (JPEG_COLORSPACE_RGB, JPEG_COLORSPACE_GRAYSCALE):
+    if colorspace not in (LIMG_COLORSPACE_RGB, LIMG_COLORSPACE_GRAYSCALE):
         raise ValueError("Invalid colorspace")
-    if subsampling not in (JPEG_SUBSAMP_444, JPEG_SUBSAMP_422, JPEG_SUBSAMP_420):
+    if subsampling not in (LIMG_SUBSAMP_444, LIMG_SUBSAMP_422, LIMG_SUBSAMP_420):
         raise ValueError("Invalid chroma subsampling")
     luma = ((width + 7) // 8) * ((height + 7) // 8)
-    chroma_w = 8 if subsampling == JPEG_SUBSAMP_444 else 16
-    chroma_h = 16 if subsampling == JPEG_SUBSAMP_420 else 8
+    chroma_w = 8 if subsampling == LIMG_SUBSAMP_444 else 16
+    chroma_h = 16 if subsampling == LIMG_SUBSAMP_420 else 8
     chroma = ((width + chroma_w - 1) // chroma_w) * ((height + chroma_h - 1) // chroma_h)
-    return luma, chroma if colorspace == JPEG_COLORSPACE_RGB else 0
+    return luma, chroma if colorspace == LIMG_COLORSPACE_RGB else 0
 
 
 def _validate_planes(y, cb, cr, counts):
@@ -162,91 +162,91 @@ class LibImage:
     def _setup_prototypes(self):
         L = self._lib
 
-        L.jpeg_compress.restype = ctypes.c_int32
-        L.jpeg_compress.argtypes = [
-            ctypes.POINTER(_JpegImage),
-            ctypes.POINTER(_JpegParams),
-            ctypes.POINTER(ctypes.POINTER(_JpegCompressed)),
+        L.limg_compress.restype = ctypes.c_int32
+        L.limg_compress.argtypes = [
+            ctypes.POINTER(_Image),
+            ctypes.POINTER(_Params),
+            ctypes.POINTER(ctypes.POINTER(_Compressed)),
         ]
 
-        L.jpeg_decompress.restype = ctypes.c_int32
-        L.jpeg_decompress.argtypes = [
-            ctypes.POINTER(_JpegCompressed),
-            ctypes.POINTER(ctypes.POINTER(_JpegImage)),
+        L.limg_decompress.restype = ctypes.c_int32
+        L.limg_decompress.argtypes = [
+            ctypes.POINTER(_Compressed),
+            ctypes.POINTER(ctypes.POINTER(_Image)),
         ]
 
-        L.jpeg_free_compressed.restype = None
-        L.jpeg_free_compressed.argtypes = [ctypes.POINTER(_JpegCompressed)]
+        L.limg_free_compressed.restype = None
+        L.limg_free_compressed.argtypes = [ctypes.POINTER(_Compressed)]
 
-        L.jpeg_free_image.restype = None
-        L.jpeg_free_image.argtypes = [ctypes.POINTER(_JpegImage)]
+        L.limg_free_image.restype = None
+        L.limg_free_image.argtypes = [ctypes.POINTER(_Image)]
 
-        L.jpeg_error_string.restype = ctypes.c_char_p
-        L.jpeg_error_string.argtypes = [ctypes.c_int32]
+        L.limg_error_string.restype = ctypes.c_char_p
+        L.limg_error_string.argtypes = [ctypes.c_int32]
 
-        if hasattr(L, "jpeg_compress_timed"):
-            L.jpeg_compress_timed.restype = L.jpeg_compress.restype
-            L.jpeg_compress_timed.argtypes = [*L.jpeg_compress.argtypes, ctypes.POINTER(ctypes.c_double)]
-            L.jpeg_decompress_timed.restype = L.jpeg_decompress.restype
-            L.jpeg_decompress_timed.argtypes = [*L.jpeg_decompress.argtypes, ctypes.POINTER(ctypes.c_double)]
+        if hasattr(L, "limg_compress_timed"):
+            L.limg_compress_timed.restype = L.limg_compress.restype
+            L.limg_compress_timed.argtypes = [*L.limg_compress.argtypes, ctypes.POINTER(ctypes.c_double)]
+            L.limg_decompress_timed.restype = L.limg_decompress.restype
+            L.limg_decompress_timed.argtypes = [*L.limg_decompress.argtypes, ctypes.POINTER(ctypes.c_double)]
 
-        L.jpeg_version.restype = ctypes.c_char_p
-        L.jpeg_version.argtypes = []
+        L.limg_version.restype = ctypes.c_char_p
+        L.limg_version.argtypes = []
 
-        L.jpeg_frame_encode.restype = ctypes.c_int32
-        L.jpeg_frame_encode.argtypes = [
-            ctypes.POINTER(_JpegCompressed),
+        L.limg_frame_encode.restype = ctypes.c_int32
+        L.limg_frame_encode.argtypes = [
+            ctypes.POINTER(_Compressed),
             ctypes.POINTER(ctypes.c_uint8),
             ctypes.c_int32,
         ]
 
-        L.jpeg_frame_decode.restype = ctypes.c_int32
-        L.jpeg_frame_decode.argtypes = [
+        L.limg_frame_decode.restype = ctypes.c_int32
+        L.limg_frame_decode.argtypes = [
             ctypes.POINTER(ctypes.c_uint8),
             ctypes.c_int32,
-            ctypes.POINTER(_JpegCompressed),
+            ctypes.POINTER(_Compressed),
         ]
 
-        L.jpeg_frame_alloc_compressed.restype = ctypes.POINTER(_JpegCompressed)
-        L.jpeg_frame_alloc_compressed.argtypes = [
+        L.limg_frame_alloc_compressed.restype = ctypes.POINTER(_Compressed)
+        L.limg_frame_alloc_compressed.argtypes = [
             ctypes.c_int32, ctypes.c_int32,
             ctypes.c_int32, ctypes.c_int32,  # subsampling, colorspace
         ]
 
-        L.jpeg_encode_jfif_buffer.restype = ctypes.c_int32
-        L.jpeg_encode_jfif_buffer.argtypes = [
-            ctypes.POINTER(_JpegImage), ctypes.POINTER(_JpegParams),
+        L.limg_jfif_encode_buffer.restype = ctypes.c_int32
+        L.limg_jfif_encode_buffer.argtypes = [
+            ctypes.POINTER(_Image), ctypes.POINTER(_Params),
             ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
             ctypes.POINTER(ctypes.c_size_t),
         ]
 
-        L.jpeg_frame_v4_encode.restype = ctypes.c_int32
-        L.jpeg_frame_v4_encode.argtypes = [
-            ctypes.POINTER(_JpegCompressed),
+        L.limg_frame_v4_encode.restype = ctypes.c_int32
+        L.limg_frame_v4_encode.argtypes = [
+            ctypes.POINTER(_Compressed),
             ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
             ctypes.POINTER(ctypes.c_size_t),
         ]
 
-        L.jpeg_frame_v4_decode.restype = ctypes.c_int32
-        L.jpeg_frame_v4_decode.argtypes = [
+        L.limg_frame_v4_decode.restype = ctypes.c_int32
+        L.limg_frame_v4_decode.argtypes = [
             ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
-            ctypes.POINTER(ctypes.POINTER(_JpegCompressed)),
+            ctypes.POINTER(ctypes.POINTER(_Compressed)),
         ]
 
-        L.jpeg_cobs_encode.restype = ctypes.c_int32
-        L.jpeg_cobs_encode.argtypes = [
-            ctypes.POINTER(ctypes.c_uint8), ctypes.c_int32,
-            ctypes.POINTER(ctypes.c_uint8), ctypes.c_int32,
-        ]
-
-        L.jpeg_cobs_decode.restype = ctypes.c_int32
-        L.jpeg_cobs_decode.argtypes = [
+        L.limg_cobs_encode.restype = ctypes.c_int32
+        L.limg_cobs_encode.argtypes = [
             ctypes.POINTER(ctypes.c_uint8), ctypes.c_int32,
             ctypes.POINTER(ctypes.c_uint8), ctypes.c_int32,
         ]
 
-        L.jpeg_rle_encode.restype = ctypes.c_int32
-        L.jpeg_rle_encode.argtypes = [
+        L.limg_cobs_decode.restype = ctypes.c_int32
+        L.limg_cobs_decode.argtypes = [
+            ctypes.POINTER(ctypes.c_uint8), ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_uint8), ctypes.c_int32,
+        ]
+
+        L.limg_rle_encode.restype = ctypes.c_int32
+        L.limg_rle_encode.argtypes = [
             ctypes.POINTER(ctypes.c_int32), ctypes.c_int32,
             ctypes.POINTER(ctypes.c_uint8), ctypes.c_int32,
         ]
@@ -263,8 +263,8 @@ class LibImage:
         height: int,
         quality_factor: float,
         dct_method: str,
-        colorspace: int = JPEG_COLORSPACE_RGB,
-        subsampling: int = JPEG_SUBSAMP_444,
+        colorspace: int = LIMG_COLORSPACE_RGB,
+        subsampling: int = LIMG_SUBSAMP_444,
         flags: int = 0,
         *, native_time: ctypes.c_double | None = None,
     ) -> np.ndarray:
@@ -275,7 +275,7 @@ class LibImage:
 
         y_flat = np.ascontiguousarray(y_quantized.flatten(), dtype=np.int32)
 
-        comp = _JpegCompressed()
+        comp = _Compressed()
         comp.width = width
         comp.height = height
         comp.quality_factor = quality_factor
@@ -301,21 +301,21 @@ class LibImage:
             comp.cb_quantized = None
             comp.cr_quantized = None
 
-        img_ptr = ctypes.POINTER(_JpegImage)()
+        img_ptr = ctypes.POINTER(_Image)()
         args = (ctypes.byref(comp), ctypes.byref(img_ptr))
-        err = (self._lib.jpeg_decompress(*args) if native_time is None else
-               self._lib.jpeg_decompress_timed(*args, ctypes.byref(native_time)))
-        if err != JPEG_SUCCESS:
+        err = (self._lib.limg_decompress(*args) if native_time is None else
+               self._lib.limg_decompress_timed(*args, ctypes.byref(native_time)))
+        if err != LIMG_SUCCESS:
             raise RuntimeError(
-                f"jpeg_decompress failed: "
-                f"{self._lib.jpeg_error_string(err).decode()} (code {err})"
+                f"limg_decompress failed: "
+                f"{self._lib.limg_error_string(err).decode()} (code {err})"
             )
 
         img = img_ptr.contents
-        channels = 1 if colorspace == JPEG_COLORSPACE_GRAYSCALE else 3
+        channels = 1 if colorspace == LIMG_COLORSPACE_GRAYSCALE else 3
         n_bytes = img.width * img.height * channels
         rgb = np.ctypeslib.as_array(img.data, shape=(n_bytes,)).copy()
-        self._lib.jpeg_free_image(img_ptr)
+        self._lib.limg_free_image(img_ptr)
 
         if channels == 1:
             return rgb.reshape(height, width)
@@ -331,8 +331,8 @@ class LibImage:
         height: int,
         quality_factor: float,
         dct_method: str,
-        colorspace: int = JPEG_COLORSPACE_RGB,
-        subsampling: int = JPEG_SUBSAMP_444,
+        colorspace: int = LIMG_COLORSPACE_RGB,
+        subsampling: int = LIMG_SUBSAMP_444,
         skip_quantization: bool = False,
         keep_coeffs: bool = True,
         *, native_time: ctypes.c_double | None = None,
@@ -340,7 +340,7 @@ class LibImage:
         method_enum = self._resolve_method(dct_method)
 
         _block_counts(width, height, colorspace, subsampling)
-        channels = 1 if colorspace == JPEG_COLORSPACE_GRAYSCALE else 3
+        channels = 1 if colorspace == LIMG_COLORSPACE_GRAYSCALE else 3
         shapes = [(height, width, channels), (width * height * channels,), (width * height, channels)]
         if channels == 1:
             shapes.append((height, width))
@@ -348,7 +348,7 @@ class LibImage:
             raise ValueError("Input pixels do not match image dimensions and colorspace")
         rgb_flat = np.ascontiguousarray(rgb_data, dtype=np.uint8).reshape(-1)
 
-        img = _JpegImage()
+        img = _Image()
         img.width = width
         img.height = height
         img.colorspace = colorspace
@@ -356,24 +356,24 @@ class LibImage:
 
         flags = 0
         if skip_quantization:
-            flags |= JPEG_FLAG_SKIP_QUANTIZATION
+            flags |= LIMG_FLAG_SKIP_QUANTIZATION
         if keep_coeffs:
-            flags |= JPEG_FLAG_KEEP_COEFFS
+            flags |= LIMG_FLAG_KEEP_COEFFS
 
-        params = _JpegParams()
+        params = _Params()
         params.quality_factor = quality_factor
         params.dct_method = method_enum
         params.subsampling = subsampling
         params.flags = flags
 
-        comp_ptr = ctypes.POINTER(_JpegCompressed)()
+        comp_ptr = ctypes.POINTER(_Compressed)()
         args = (ctypes.byref(img), ctypes.byref(params), ctypes.byref(comp_ptr))
-        err = (self._lib.jpeg_compress(*args) if native_time is None else
-               self._lib.jpeg_compress_timed(*args, ctypes.byref(native_time)))
-        if err != JPEG_SUCCESS:
+        err = (self._lib.limg_compress(*args) if native_time is None else
+               self._lib.limg_compress_timed(*args, ctypes.byref(native_time)))
+        if err != LIMG_SUCCESS:
             raise RuntimeError(
-                f"jpeg_compress failed: "
-                f"{self._lib.jpeg_error_string(err).decode()} (code {err})"
+                f"limg_compress failed: "
+                f"{self._lib.limg_error_string(err).decode()} (code {err})"
             )
 
         comp = comp_ptr.contents
@@ -401,15 +401,15 @@ class LibImage:
             result["cb_coeffs"] = np.ctypeslib.as_array(comp.cb_coeffs, shape=(bs_c,)).copy().reshape(nb_c, 64)
             result["cr_coeffs"] = np.ctypeslib.as_array(comp.cr_coeffs, shape=(bs_c,)).copy().reshape(nb_c, 64)
 
-        self._lib.jpeg_free_compressed(comp_ptr)
+        self._lib.limg_free_compressed(comp_ptr)
         return result
 
     # ----------------------------------------------------------------
     #  standard .jpg output and self-describing frames
     # ----------------------------------------------------------------
     def _check(self, err: int, function: str) -> None:
-        if err != JPEG_SUCCESS:
-            message = self._lib.jpeg_error_string(err).decode()
+        if err != LIMG_SUCCESS:
+            message = self._lib.limg_error_string(err).decode()
             raise RuntimeError(f"{function} failed: {message} (code {err})")
 
     def _image_and_params(self, pixels, quality_factor, dct_method, subsampling):
@@ -418,66 +418,66 @@ class LibImage:
         if pixels.dtype != np.uint8 or not (
                 pixels.ndim == 2 or (pixels.ndim == 3 and pixels.shape[2] == 3)):
             raise ValueError("Expected a uint8 array of shape (h, w) or (h, w, 3)")
-        colorspace = JPEG_COLORSPACE_GRAYSCALE if pixels.ndim == 2 else JPEG_COLORSPACE_RGB
+        colorspace = LIMG_COLORSPACE_GRAYSCALE if pixels.ndim == 2 else LIMG_COLORSPACE_RGB
         _block_counts(pixels.shape[1], pixels.shape[0], colorspace, subsampling)
-        image = _JpegImage(pixels.shape[1], pixels.shape[0], colorspace,
+        image = _Image(pixels.shape[1], pixels.shape[0], colorspace,
                            pixels.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)))
-        params = _JpegParams(quality_factor, self._resolve_method(dct_method), subsampling, 0)
+        params = _Params(quality_factor, self._resolve_method(dct_method), subsampling, 0)
         return pixels, image, params
 
     def encode_jpeg(self, pixels: np.ndarray, quality_factor: float = 0.5,
                     dct_method: str = "loeffler",
-                    subsampling: int = JPEG_SUBSAMP_420) -> bytes:
+                    subsampling: int = LIMG_SUBSAMP_420) -> bytes:
         """Return the contents of a standard .jpg file."""
         pixels, image, params = self._image_and_params(
             pixels, quality_factor, dct_method, subsampling)
         length = ctypes.c_size_t()
-        err = self._lib.jpeg_encode_jfif_buffer(
+        err = self._lib.limg_jfif_encode_buffer(
             ctypes.byref(image), ctypes.byref(params), None, 0, ctypes.byref(length))
-        if err != JPEG_ERROR_BUFFER_TOO_SMALL:
-            self._check(err, "jpeg_encode_jfif_buffer")
+        if err != LIMG_ERROR_BUFFER_TOO_SMALL:
+            self._check(err, "limg_jfif_encode_buffer")
         buf = (ctypes.c_uint8 * length.value)()
-        self._check(self._lib.jpeg_encode_jfif_buffer(
+        self._check(self._lib.limg_jfif_encode_buffer(
             ctypes.byref(image), ctypes.byref(params), buf, length, ctypes.byref(length)),
-            "jpeg_encode_jfif_buffer")
+            "limg_jfif_encode_buffer")
         return bytes(buf)
 
     def encode_frame(self, pixels: np.ndarray, quality_factor: float = 0.5,
                      dct_method: str = "loeffler",
-                     subsampling: int = JPEG_SUBSAMP_420) -> bytes:
+                     subsampling: int = LIMG_SUBSAMP_420) -> bytes:
         """Compress an image into a self-describing frame (v4)."""
         pixels, image, params = self._image_and_params(
             pixels, quality_factor, dct_method, subsampling)
-        comp = ctypes.POINTER(_JpegCompressed)()
-        self._check(self._lib.jpeg_compress(
-            ctypes.byref(image), ctypes.byref(params), ctypes.byref(comp)), "jpeg_compress")
+        comp = ctypes.POINTER(_Compressed)()
+        self._check(self._lib.limg_compress(
+            ctypes.byref(image), ctypes.byref(params), ctypes.byref(comp)), "limg_compress")
         try:
             blocks = comp.contents.num_blocks_y + 2 * comp.contents.num_blocks_chroma
-            buf = (ctypes.c_uint8 * (JPEG_FRAME_V4_OVERHEAD + 191 * blocks))()
+            buf = (ctypes.c_uint8 * (LIMG_FRAME_V4_OVERHEAD + 191 * blocks))()
             length = ctypes.c_size_t()
-            self._check(self._lib.jpeg_frame_v4_encode(
-                comp, buf, len(buf), ctypes.byref(length)), "jpeg_frame_v4_encode")
+            self._check(self._lib.limg_frame_v4_encode(
+                comp, buf, len(buf), ctypes.byref(length)), "limg_frame_v4_encode")
             return bytes(memoryview(buf)[:length.value])
         finally:
-            self._lib.jpeg_free_compressed(comp)
+            self._lib.limg_free_compressed(comp)
 
     def decode_frame(self, data: bytes) -> np.ndarray:
         """Decode a self-describing frame (v4) into an (h, w) or (h, w, 3) array."""
         buf = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
-        comp = ctypes.POINTER(_JpegCompressed)()
-        self._check(self._lib.jpeg_frame_v4_decode(buf, len(data), ctypes.byref(comp)),
-                    "jpeg_frame_v4_decode")
-        image = ctypes.POINTER(_JpegImage)()
+        comp = ctypes.POINTER(_Compressed)()
+        self._check(self._lib.limg_frame_v4_decode(buf, len(data), ctypes.byref(comp)),
+                    "limg_frame_v4_decode")
+        image = ctypes.POINTER(_Image)()
         try:
-            self._check(self._lib.jpeg_decompress(comp, ctypes.byref(image)), "jpeg_decompress")
+            self._check(self._lib.limg_decompress(comp, ctypes.byref(image)), "limg_decompress")
             result = image.contents
             shape = ((result.height, result.width)
-                     if result.colorspace == JPEG_COLORSPACE_GRAYSCALE
+                     if result.colorspace == LIMG_COLORSPACE_GRAYSCALE
                      else (result.height, result.width, 3))
             return np.ctypeslib.as_array(result.data, shape=shape).copy()
         finally:
-            self._lib.jpeg_free_image(image)
-            self._lib.jpeg_free_compressed(comp)
+            self._lib.limg_free_image(image)
+            self._lib.limg_free_compressed(comp)
 
     # ----------------------------------------------------------------
     #  full pipeline: compress + decompress (round-trip)
@@ -489,7 +489,7 @@ class LibImage:
         height: int,
         quality_factor: float,
         dct_method: str,
-        subsampling: int = JPEG_SUBSAMP_444,
+        subsampling: int = LIMG_SUBSAMP_444,
     ) -> dict:
         comp = self.compress(rgb_data, width, height, quality_factor, dct_method,
                              subsampling=subsampling)
@@ -528,11 +528,11 @@ class LibImage:
         if quality_factor is None:
             quality_factor = compressed.get("quality_factor", 1.0)
         if dct_method is None:
-            dct_method = compressed.get("dct_method", JPEG_DCT_LOEFFLER)
+            dct_method = compressed.get("dct_method", LIMG_DCT_LOEFFLER)
         if colorspace is None:
-            colorspace = compressed.get("colorspace", JPEG_COLORSPACE_RGB)
+            colorspace = compressed.get("colorspace", LIMG_COLORSPACE_RGB)
         if subsampling is None:
-            subsampling = compressed.get("subsampling", JPEG_SUBSAMP_444)
+            subsampling = compressed.get("subsampling", LIMG_SUBSAMP_444)
         if flags is None:
             flags = compressed.get("flags", 0)
         nb_y, nb_c = _block_counts(width, height, colorspace, subsampling)
@@ -541,7 +541,7 @@ class LibImage:
 
         y_q = np.ascontiguousarray(compressed["y_quantized"].flatten(), dtype=np.int32)
 
-        comp = _JpegCompressed()
+        comp = _Compressed()
         comp.width = width or compressed.get("width", 0)
         comp.height = height or compressed.get("height", 0)
         comp.quality_factor = quality_factor
@@ -564,14 +564,14 @@ class LibImage:
             comp.cb_quantized = None
             comp.cr_quantized = None
 
-        buf_size = JPEG_FRAME_HEADER_SIZE + (nb_y + 2 * nb_c) * 191
+        buf_size = LIMG_FRAME_HEADER_SIZE + (nb_y + 2 * nb_c) * 191
         if buf_size > 0x7fffffff:
             raise ValueError("Frame exceeds codec size limit")
         buf = (ctypes.c_uint8 * buf_size)()
 
-        n = self._lib.jpeg_frame_encode(ctypes.byref(comp), buf, buf_size)
+        n = self._lib.limg_frame_encode(ctypes.byref(comp), buf, buf_size)
         if n < 0:
-            raise RuntimeError("jpeg_frame_encode failed")
+            raise RuntimeError("limg_frame_encode failed")
 
         return bytes(buf[:n])
 
@@ -580,8 +580,8 @@ class LibImage:
     # ----------------------------------------------------------------
     def frame_decode_from_bytes(self, data: bytes,
                                 width: int = 0, height: int = 0,
-                                subsampling: int = JPEG_SUBSAMP_444,
-                                colorspace: int = JPEG_COLORSPACE_RGB, *,
+                                subsampling: int = LIMG_SUBSAMP_444,
+                                colorspace: int = LIMG_COLORSPACE_RGB, *,
                                 quality_factor: float | None = None,
                                 dct_method: str | int | None = None, flags: int = 0) -> dict:
         _block_counts(width, height, colorspace, subsampling)
@@ -592,17 +592,17 @@ class LibImage:
         if quality_factor is not None and not (0 < quality_factor <= 32):
             raise ValueError("Invalid quality factor")
         method = self._resolve_method(dct_method) if dct_method is not None else None
-        comp_ptr = self._lib.jpeg_frame_alloc_compressed(
+        comp_ptr = self._lib.limg_frame_alloc_compressed(
             width, height, subsampling, colorspace)
         if not comp_ptr:
-            raise MemoryError("jpeg_frame_alloc_compressed failed")
+            raise MemoryError("limg_frame_alloc_compressed failed")
 
         comp_ptr.contents.flags = flags
         buf = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
-        consumed = self._lib.jpeg_frame_decode(buf, len(data), comp_ptr)
+        consumed = self._lib.limg_frame_decode(buf, len(data), comp_ptr)
         if consumed < 0:
-            self._lib.jpeg_free_compressed(comp_ptr)
-            raise ValueError("jpeg_frame_decode failed")
+            self._lib.limg_free_compressed(comp_ptr)
+            raise ValueError("limg_frame_decode failed")
 
         comp = comp_ptr.contents
         nb_y = comp.num_blocks_y
@@ -629,8 +629,8 @@ class LibImage:
             result["cr_quantized"] = np.ctypeslib.as_array(
                 comp.cr_quantized, shape=(nb_c * 64,)).copy().reshape(nb_c, 64)
 
-        self._lib.jpeg_free_compressed(comp_ptr)
+        self._lib.limg_free_compressed(comp_ptr)
         return result
 
     def version(self) -> str:
-        return self._lib.jpeg_version().decode()
+        return self._lib.limg_version().decode()

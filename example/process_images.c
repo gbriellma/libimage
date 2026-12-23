@@ -3,7 +3,7 @@
  * @brief Process BMP images with JPEG Codec Library
  */
 
-#include "../include/jpeg_codec.h"
+#include "../include/libimage.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -36,7 +36,7 @@ typedef struct {
 #pragma pack(pop)
 
 /* Load BMP image */
-jpeg_image_t* load_bmp(const char *filename) {
+limg_image_t* load_bmp(const char *filename) {
     FILE *file = fopen(filename, "rb");
     if (!file) {
         fprintf(stderr, "ERROR: Cannot open %s\n", filename);
@@ -61,7 +61,7 @@ jpeg_image_t* load_bmp(const char *filename) {
     
     printf("  Image: %dx%d, %d bits\n", info.width, info.height, info.bits);
     
-    jpeg_image_t *image = malloc(sizeof(jpeg_image_t));
+    limg_image_t *image = malloc(sizeof(limg_image_t));
     if (!image) {
         fclose(file);
         return NULL;
@@ -69,7 +69,7 @@ jpeg_image_t* load_bmp(const char *filename) {
     
     image->width = info.width;
     image->height = info.height < 0 ? -info.height : info.height;
-    image->colorspace = JPEG_COLORSPACE_RGB;
+    image->colorspace = LIMG_COLORSPACE_RGB;
     if ((size_t)image->height > SIZE_MAX / ((size_t)image->width * 3u)) {
         free(image);
         fclose(file);
@@ -89,7 +89,7 @@ jpeg_image_t* load_bmp(const char *filename) {
     uint8_t *row_buffer = malloc(row_size);
     
     if (!row_buffer) {
-        jpeg_free_image(image);
+        limg_free_image(image);
         fclose(file);
         return NULL;
     }
@@ -119,7 +119,7 @@ jpeg_image_t* load_bmp(const char *filename) {
 }
 
 /* Save BMP image */
-int save_bmp(const char *filename, const jpeg_image_t *image) {
+int save_bmp(const char *filename, const limg_image_t *image) {
     FILE *file = fopen(filename, "wb");
     if (!file) return -1;
     
@@ -161,7 +161,7 @@ int save_bmp(const char *filename, const jpeg_image_t *image) {
 }
 
 /* Calculate PSNR */
-double calculate_psnr(const jpeg_image_t *orig, const jpeg_image_t *recon) {
+double calculate_psnr(const limg_image_t *orig, const limg_image_t *recon) {
     if (!orig || !recon || orig->width != recon->width || orig->height != recon->height)
         return 0.0;
     
@@ -221,7 +221,7 @@ double calculate_ssim_channel(const uint8_t *orig, const uint8_t *recon,
 }
 
 /* Calculate SSIM */
-double calculate_ssim(const jpeg_image_t *orig, const jpeg_image_t *recon) {
+double calculate_ssim(const limg_image_t *orig, const limg_image_t *recon) {
     if (!orig || !recon || orig->width != recon->width || orig->height != recon->height)
         return 0.0;
     
@@ -235,13 +235,13 @@ double calculate_ssim(const jpeg_image_t *orig, const jpeg_image_t *recon) {
     return (ssim_r + ssim_g + ssim_b) / 3.0;
 }
 
-double calculate_bitrate(const jpeg_compressed_t *comp) {
+double calculate_bitrate(const limg_compressed_t *comp) {
     if (!comp) return NAN;
     size_t capacity = 191u * ((size_t)comp->num_blocks_y + 2u * comp->num_blocks_chroma);
     if (capacity > INT32_MAX) return NAN;
     uint8_t *payload = malloc(capacity);
     if (!payload) return NAN;
-    int32_t bytes = jpeg_frame_payload_encode(comp, payload, (int32_t)capacity);
+    int32_t bytes = limg_frame_payload_encode(comp, payload, (int32_t)capacity);
     free(payload);
     return bytes < 0 ? NAN : (8.0 * bytes) / ((double)comp->width * comp->height);
 }
@@ -256,7 +256,7 @@ typedef struct {
 
 /* Process one image */
 void process_image(const char *path, const char *outdir, float k,
-                   jpeg_dct_method_t method, ImageResult *result) {
+                   limg_dct_method_t method, ImageResult *result) {
     const char *basename = strrchr(path, '/');
     basename = basename ? basename + 1 : path;
     
@@ -270,7 +270,7 @@ void process_image(const char *path, const char *outdir, float k,
     }
     
     printf("  [1/5] Loading BMP...\n");
-    jpeg_image_t *orig = load_bmp(path);
+    limg_image_t *orig = load_bmp(path);
     if (!orig) {
         printf("  ✗ Failed\n");
         if (result) result->psnr = result->ssim = result->bitrate = -1.0;
@@ -285,30 +285,30 @@ void process_image(const char *path, const char *outdir, float k,
     }
     
     printf("\n  [2/5] Compressing (k=%.1f)...\n", k);
-    jpeg_params_t params;
+    limg_params_t params = {0};
     params.quality_factor = k;
     params.dct_method = method;
-    params.subsampling = JPEG_SUBSAMP_444;
-    params.flags = (method == JPEG_DCT_IDENTITY) ? JPEG_FLAG_SKIP_QUANTIZATION : 0;
+    params.subsampling = LIMG_SUBSAMP_444;
+    params.flags = (method == LIMG_DCT_IDENTITY) ? LIMG_FLAG_SKIP_QUANTIZATION : 0;
     
-    jpeg_compressed_t *comp = NULL;
-    jpeg_error_t err = jpeg_compress(orig, &params, &comp);
+    limg_compressed_t *comp = NULL;
+    limg_error_t err = limg_compress(orig, &params, &comp);
     
-    if (err != JPEG_SUCCESS) {
-        printf("  ✗ %s\n", jpeg_error_string(err));
-        jpeg_free_image(orig);
+    if (err != LIMG_SUCCESS) {
+        printf("  ✗ %s\n", limg_error_string(err));
+        limg_free_image(orig);
         return;
     }
     printf("  ✓ Success (%d blocks)\n", comp->num_blocks_y);
     
     printf("\n  [3/5] Decompressing...\n");
-    jpeg_image_t *recon = NULL;
-    err = jpeg_decompress(comp, &recon);
+    limg_image_t *recon = NULL;
+    err = limg_decompress(comp, &recon);
     
-    if (err != JPEG_SUCCESS) {
-        printf("  ✗ %s\n", jpeg_error_string(err));
-        jpeg_free_compressed(comp);
-        jpeg_free_image(orig);
+    if (err != LIMG_SUCCESS) {
+        printf("  ✗ %s\n", limg_error_string(err));
+        limg_free_compressed(comp);
+        limg_free_image(orig);
         return;
     }
     printf("  ✓ Success\n");
@@ -342,14 +342,14 @@ void process_image(const char *path, const char *outdir, float k,
     printf("\n  Summary: %dx%d | k=%.1f | PSNR=%.2f dB | SSIM=%.4f | %.3f bpp\n",
            orig->width, orig->height, k, psnr, ssim, bitrate);
     
-    jpeg_free_image(orig);
-    jpeg_free_image(recon);
-    jpeg_free_compressed(comp);
+    limg_free_image(orig);
+    limg_free_image(recon);
+    limg_free_compressed(comp);
 }
 
 /* Process batch */
 void process_batch(char *const images[], int n, float k, 
-                   jpeg_dct_method_t method, const char *name) {
+                   limg_dct_method_t method, const char *name) {
     char outdir[256];
     const char *method_str[] = {
         "loeffler", "matrix", "rdct", "silveira_j3", "silveira_j7", "identity"
@@ -384,7 +384,7 @@ void process_batch(char *const images[], int n, float k,
         fprintf(f, "═══════════════════════════════════════════════════════════════════════════════════\n");
         fprintf(f, "   JPEG Codec Library - Results\n");
         fprintf(f, "═══════════════════════════════════════════════════════════════════════════════════\n");
-        fprintf(f, "Version: %s\n", jpeg_version());
+        fprintf(f, "Version: %s\n", limg_version());
         fprintf(f, "Method: %s\n", name);
         fprintf(f, "Quality: %.1f (1.0=high, 8.0=low)\n\n", k);
         fprintf(f, "%-35s %10s %10s %12s %10s %12s\n", 
@@ -411,7 +411,7 @@ int main(int argc, char **argv) {
     printf("═══════════════════════════════════════════════════════════\n");
     printf("   JPEG Codec Library - Image Processing\n");
     printf("═══════════════════════════════════════════════════════════\n");
-    printf("Version: %s\n\n", jpeg_version());
+    printf("Version: %s\n\n", limg_version());
     
     if (argc < 3) {
         fprintf(stderr, "Usage: %s <k> <image.bmp> [image.bmp ...]\n", argv[0]);
@@ -429,12 +429,12 @@ int main(int argc, char **argv) {
     int n = argc - 2;
 
     /* Process with all methods */
-    process_batch(images, n, k, JPEG_DCT_LOEFFLER, "Loeffler (11 mults)");
-    process_batch(images, n, k, JPEG_DCT_MATRIX, "Matrix (64 mults)");
-    process_batch(images, n, k, JPEG_DCT_RDCT, "RDCT (Cintra-Bayer, 2011)");
-    process_batch(images, n, k, JPEG_DCT_SILVEIRA_J3, "Silveira j=3 (2022)");
-    process_batch(images, n, k, JPEG_DCT_SILVEIRA_J7, "Silveira j=7 (2022)");
-    process_batch(images, n, 1.0, JPEG_DCT_IDENTITY, "Identity (validation)");
+    process_batch(images, n, k, LIMG_DCT_LOEFFLER, "Loeffler (11 mults)");
+    process_batch(images, n, k, LIMG_DCT_MATRIX, "Matrix (64 mults)");
+    process_batch(images, n, k, LIMG_DCT_RDCT, "RDCT (Cintra-Bayer, 2011)");
+    process_batch(images, n, k, LIMG_DCT_SILVEIRA_J3, "Silveira j=3 (2022)");
+    process_batch(images, n, k, LIMG_DCT_SILVEIRA_J7, "Silveira j=7 (2022)");
+    process_batch(images, n, 1.0, LIMG_DCT_IDENTITY, "Identity (validation)");
     
     printf("\n═══════════════════════════════════════════════════════════\n");
     printf("   Processing Complete!\n");

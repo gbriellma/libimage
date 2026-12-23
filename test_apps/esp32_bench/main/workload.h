@@ -2,7 +2,7 @@
 #ifndef WORKLOAD_H
 #define WORKLOAD_H
 
-#include "jpeg_codec.h"
+#include "libimage.h"
 
 #define IMAGE_WIDTH   320
 #define IMAGE_HEIGHT  240
@@ -42,8 +42,8 @@ static inline int hash_output(void *context, const uint8_t *data, size_t length)
 }
 
 typedef struct {
-    jpeg_dct_method_t method;
-    jpeg_subsampling_t subsampling;
+    limg_dct_method_t method;
+    limg_subsampling_t subsampling;
     output_t expected;
 } case_t;
 

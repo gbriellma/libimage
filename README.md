@@ -39,7 +39,7 @@ Save this as `app.c`. It writes `out.jpg`, which any viewer opens:
 
 ```c
 #include <stdio.h>
-#include "jpeg_codec.h"
+#include "libimage.h"
 
 static int to_file(void *file, const uint8_t *data, size_t length)
 {
@@ -49,24 +49,24 @@ static int to_file(void *file, const uint8_t *data, size_t length)
 int main(void)
 {
     uint8_t pixels[16 * 16 * 3] = {0};
-    jpeg_image_t input = {
+    limg_image_t input = {
         .width = 16,
         .height = 16,
-        .colorspace = JPEG_COLORSPACE_RGB,
+        .colorspace = LIMG_COLORSPACE_RGB,
         .data = pixels,
     };
-    jpeg_params_t params = {
+    limg_params_t params = {
         .quality_factor = 0.5f,
-        .dct_method = JPEG_DCT_SILVEIRA_J7,
-        .subsampling = JPEG_SUBSAMP_420,
+        .dct_method = LIMG_DCT_SILVEIRA_J7,
+        .subsampling = LIMG_SUBSAMP_420,
     };
     FILE *file = fopen("out.jpg", "wb");
     if (!file) return 1;
 
-    jpeg_error_t err = jpeg_encode_jfif(&input, &params, to_file, file);
-    if (fclose(file) != 0 && err == JPEG_SUCCESS) err = JPEG_ERROR_WRITE_FAILED;
-    printf("%s\n", jpeg_error_string(err));
-    return err == JPEG_SUCCESS ? 0 : 1;
+    limg_error_t err = limg_jfif_encode(&input, &params, to_file, file);
+    if (fclose(file) != 0 && err == LIMG_SUCCESS) err = LIMG_ERROR_WRITE_FAILED;
+    printf("%s\n", limg_error_string(err));
+    return err == LIMG_SUCCESS ? 0 : 1;
 }
 ```
 
@@ -85,12 +85,12 @@ make examples
 
 | `dct_method` | Transform | Arithmetic | Cost per 8-point pass |
 |---|---|---|---|
-| `JPEG_DCT_LOEFFLER` | Exact DCT, Loeffler et al. [1] | `float` | 11 multiplications, 29 additions |
-| `JPEG_DCT_MATRIX` | Exact DCT by matrix product | `float` | 64 multiplications, 56 additions |
-| `JPEG_DCT_RDCT` | Cintra–Bayer approximation [2] | `int32_t` | 22 additions |
-| `JPEG_DCT_SILVEIRA_J3` | da Silveira et al., j=3 [3] | `int32_t` | 18 additions |
-| `JPEG_DCT_SILVEIRA_J7` | da Silveira et al., j=7 [3] | `int32_t` | 22 additions, 8 doublings |
-| `JPEG_DCT_IDENTITY` | None; also skips quantization | `int32_t` | For validation only |
+| `LIMG_DCT_LOEFFLER` | Exact DCT, Loeffler et al. [1] | `float` | 11 multiplications, 29 additions |
+| `LIMG_DCT_MATRIX` | Exact DCT by matrix product | `float` | 64 multiplications, 56 additions |
+| `LIMG_DCT_RDCT` | Cintra–Bayer approximation [2] | `int32_t` | 22 additions |
+| `LIMG_DCT_SILVEIRA_J3` | da Silveira et al., j=3 [3] | `int32_t` | 18 additions |
+| `LIMG_DCT_SILVEIRA_J7` | da Silveira et al., j=7 [3] | `int32_t` | 22 additions, 8 doublings |
+| `LIMG_DCT_IDENTITY` | None; also skips quantization | `int32_t` | For validation only |
 
 Costs refer to the forward transform. The inverse of an approximation also
 scales its input by small integers, built from additions, and divides once at
@@ -103,7 +103,7 @@ target has no fast multiplier or FPU.
 
 | | `.jpg` | Own payload |
 |---|---|---|
-| Read by | Any JPEG decoder | `jpeg_decompress` only |
+| Read by | Any JPEG decoder | `limg_decompress` only |
 | Entropy coding | DC prediction and Huffman | Run lengths in whole bytes |
 | Memory to encode | About 4 KB, plus one strip if rows arrive in pieces | 4 bytes per coefficient |
 | Inverse transform | Always the exact inverse DCT | The inverse of the chosen transform |
@@ -126,22 +126,22 @@ at small `k`.
 
 ### API
 
-The public header is [`include/jpeg_codec.h`](include/jpeg_codec.h).
+The public header is [`include/libimage.h`](include/libimage.h).
 
 | Function | Purpose |
 |---|---|
-| `jpeg_encode_jfif`, `jpeg_encode_jfif_buffer` | Image to a `.jpg`, through a callback or into a buffer |
-| `jpeg_stream_open`, `jpeg_stream_write_rows`, `jpeg_stream_close` | Same, for an image that arrives in pieces |
-| `jpeg_compress` | Image to quantized coefficients |
-| `jpeg_decompress` | Coefficients to a newly allocated image |
-| `jpeg_decompress_into` | Same, into a buffer you own |
-| `jpeg_frame_v4_encode`, `jpeg_frame_v4_decode` | Coefficients to and from a self-describing frame with CRC |
-| `jpeg_frame_v4_info` | Parameters and size of a frame, from its first 26 bytes |
-| `jpeg_frame_encode`, `jpeg_frame_decode` | Coefficients to and from bytes, with a minimal header (v3) |
-| `jpeg_frame_payload_encode`, `jpeg_frame_payload_decode` | Same, without the header |
-| `jpeg_frame_alloc_compressed` | Allocates the structure that a decode fills in |
-| `jpeg_cobs_encode`, `jpeg_cobs_decode` | Byte stuffing for UART links |
-| `jpeg_free_image`, `jpeg_free_compressed` | Release what the library allocated |
+| `limg_jfif_encode`, `limg_jfif_encode_buffer` | Image to a `.jpg`, through a callback or into a buffer |
+| `limg_stream_open`, `limg_stream_write_rows`, `limg_stream_close` | Same, for an image that arrives in pieces |
+| `limg_compress` | Image to quantized coefficients |
+| `limg_decompress` | Coefficients to a newly allocated image |
+| `limg_decompress_into` | Same, into a buffer you own |
+| `limg_frame_v4_encode`, `limg_frame_v4_decode` | Coefficients to and from a self-describing frame with CRC |
+| `limg_frame_v4_info` | Parameters and size of a frame, from its first 26 bytes |
+| `limg_frame_encode`, `limg_frame_decode` | Coefficients to and from bytes, with a minimal header (v3) |
+| `limg_frame_payload_encode`, `limg_frame_payload_decode` | Same, without the header |
+| `limg_frame_alloc_compressed` | Allocates the structure that a decode fills in |
+| `limg_cobs_encode`, `limg_cobs_decode` | Byte stuffing for UART links |
+| `limg_free_image`, `limg_free_compressed` | Release what the library allocated |
 
 **Parameters**
 
@@ -149,11 +149,11 @@ The public header is [`include/jpeg_codec.h`](include/jpeg_codec.h).
   A larger `k` gives a smaller payload and lower quality. The valid range is
   0 < k ≤ 32; the experiments use 0.1 to 0.8. A `.jpg` stores steps up to 255,
   which larger tables are limited to from about k = 2.
-- `JPEG_FLAG_KEEP_COEFFS` keeps the coefficients from before quantization.
-- `JPEG_FLAG_SKIP_QUANTIZATION` bypasses quantization.
+- `LIMG_FLAG_KEEP_COEFFS` keeps the coefficients from before quantization.
+- `LIMG_FLAG_SKIP_QUANTIZATION` bypasses quantization.
 
-**Errors.** Codec, `.jpg` and v4 functions return a `jpeg_error_t`, which
-`jpeg_error_string` describes. The older frame functions and COBS return the
+**Errors.** Codec, `.jpg` and v4 functions return a `limg_error_t`, which
+`limg_error_string` describes. The older frame functions and COBS return the
 number of bytes, or a negative value on failure.
 
 ### Encoding in strips
@@ -161,14 +161,14 @@ number of bytes, or a negative value on failure.
 The image does not have to be in memory. Pass rows as they arrive, in any number:
 
 ```c
-jpeg_stream_t *stream;
-err = jpeg_stream_open(width, height, JPEG_COLORSPACE_RGB, &params, to_file, file, &stream);
-if (err == JPEG_SUCCESS) {
+limg_stream_t *stream;
+err = limg_stream_open(width, height, LIMG_COLORSPACE_RGB, &params, to_file, file, &stream);
+if (err == LIMG_SUCCESS) {
     for (int y = 0; y < height; y++) {
         read_line(line);                                /* your camera or sensor */
-        jpeg_stream_write_rows(stream, line, 0, 1);
+        limg_stream_write_rows(stream, line, 0, 1);
     }
-    err = jpeg_stream_close(stream);                    /* reports any earlier error */
+    err = limg_stream_close(stream);                    /* reports any earlier error */
 }
 ```
 
@@ -180,19 +180,19 @@ width with 4:2:0.
 
 ```c
 /* Sender: a block takes at most 191 bytes. */
-size_t capacity = JPEG_FRAME_V4_OVERHEAD +
+size_t capacity = LIMG_FRAME_V4_OVERHEAD +
     191 * (size_t)(compressed->num_blocks_y + 2 * compressed->num_blocks_chroma);
 size_t length;
 uint8_t *frame = malloc(capacity);
-err = jpeg_frame_v4_encode(compressed, frame, capacity, &length);
+err = limg_frame_v4_encode(compressed, frame, capacity, &length);
 
 /* Receiver: the frame carries every parameter. */
-jpeg_compressed_t *received;
-jpeg_image_t *output = NULL;
-err = jpeg_frame_v4_decode(frame, length, &received);
-if (err == JPEG_SUCCESS) {
-    err = jpeg_decompress(received, &output);
-    jpeg_free_compressed(received);
+limg_compressed_t *received;
+limg_image_t *output = NULL;
+err = limg_frame_v4_decode(frame, length, &received);
+if (err == LIMG_SUCCESS) {
+    err = limg_decompress(received, &output);
+    limg_free_compressed(received);
 }
 ```
 
@@ -205,12 +205,12 @@ block   = [DC, int16 LE] then [zero run, uint8][AC, int16 LE]...; run 0 + value 
 ```
 
 Multi-byte header fields are big-endian. The CRC detects damage from accidents,
-not tampering. On a serial link, read 26 bytes and call `jpeg_frame_v4_info` to
+not tampering. On a serial link, read 26 bytes and call `limg_frame_v4_info` to
 learn how many follow.
 
-`jpeg_frame_encode` still writes version 3: `[0xA7][3][payload length][payload]`,
+`limg_frame_encode` still writes version 3: `[0xA7][3][payload length][payload]`,
 without parameters or checksum. Its receiver must know dimensions, transform,
-`k`, color space, subsampling, and flags beforehand. `jpeg_frame_decode` reads
+`k`, color space, subsampling, and flags beforehand. `limg_frame_decode` reads
 versions 1 to 3. Versions 1 and 2 keep their original rounding. Version 3 frames
 written by libimage 2.0.0 also decode, but pixels can differ slightly because
 2.1.0 no longer rounds between the two inverse passes.
@@ -251,7 +251,7 @@ idf_component_register(SRCS "main.c" REQUIRES libimage)
 
 On ESP targets, large buffers are allocated in PSRAM, or in internal RAM on
 boards without it. `dct_kernel_us` and `idct_kernel_us` report the time that
-`jpeg_compress` and `jpeg_decompress` spend in the transforms.
+`limg_compress` and `limg_decompress` spend in the transforms.
 See the [IC-JPEG prototype](https://github.com/gbriellma/IC-JPEG/tree/master/prototype)
 for a complete ESP32-CAM and ESP32-S3 application.
 
@@ -299,7 +299,7 @@ For j=3, Table 2 of [3] prints a coding gain of 7.9207 dB, while its definition
 gives 7.9204 dB. The test accepts that difference.
 
 `make check-interop` needs libjpeg. It decodes 1,500 `.jpg` files with it and
-checks that the exact transforms store the same levels as `jpeg_compress`, and
+checks that the exact transforms store the same levels as `limg_compress`, and
 that every transform reaches the quality its matrix allows.
 
 ### Differences from JPEG
@@ -313,12 +313,12 @@ rest of this section applies to both formats unless noted.
 - `k` scales the quantization tables directly and drops the fraction. It is not
   the 1–100 quality setting of other encoders.
 - Color conversion uses 8-bit fixed-point coefficients.
-- `jpeg_decompress` upsamples chroma by repeating samples.
+- `limg_decompress` upsamples chroma by repeating samples.
 
 ### Project structure
 
 ```text
-include/jpeg_codec.h         Public API
+include/libimage.h         Public API
 include/internal.h           Internal declarations, not a stable interface
 src/                         Codec, transforms, quantization, .jpg output, and frames
 tests/                       Conformance, .jpg, frame, and ESP code path tests
@@ -400,12 +400,12 @@ make examples
 
 | `dct_method` | Transformada | Aritmética | Custo por passada de 8 pontos |
 |---|---|---|---|
-| `JPEG_DCT_LOEFFLER` | DCT exata de Loeffler et al. [1] | `float` | 11 multiplicações, 29 adições |
-| `JPEG_DCT_MATRIX` | DCT exata por produto matricial | `float` | 64 multiplicações, 56 adições |
-| `JPEG_DCT_RDCT` | Aproximação de Cintra–Bayer [2] | `int32_t` | 22 adições |
-| `JPEG_DCT_SILVEIRA_J3` | da Silveira et al., j=3 [3] | `int32_t` | 18 adições |
-| `JPEG_DCT_SILVEIRA_J7` | da Silveira et al., j=7 [3] | `int32_t` | 22 adições, 8 duplicações |
-| `JPEG_DCT_IDENTITY` | Nenhuma; também ignora a quantização | `int32_t` | Só para validação |
+| `LIMG_DCT_LOEFFLER` | DCT exata de Loeffler et al. [1] | `float` | 11 multiplicações, 29 adições |
+| `LIMG_DCT_MATRIX` | DCT exata por produto matricial | `float` | 64 multiplicações, 56 adições |
+| `LIMG_DCT_RDCT` | Aproximação de Cintra–Bayer [2] | `int32_t` | 22 adições |
+| `LIMG_DCT_SILVEIRA_J3` | da Silveira et al., j=3 [3] | `int32_t` | 18 adições |
+| `LIMG_DCT_SILVEIRA_J7` | da Silveira et al., j=7 [3] | `int32_t` | 22 adições, 8 duplicações |
+| `LIMG_DCT_IDENTITY` | Nenhuma; também ignora a quantização | `int32_t` | Só para validação |
 
 Os custos se referem à transformada direta. A inversa das aproximações também
 escala a entrada por inteiros pequenos, feitos com adições, e divide uma única
@@ -418,7 +418,7 @@ não tiver multiplicador rápido ou FPU.
 
 | | `.jpg` | Payload próprio |
 |---|---|---|
-| Quem lê | Qualquer decoder JPEG | Só `jpeg_decompress` |
+| Quem lê | Qualquer decoder JPEG | Só `limg_decompress` |
 | Codificação de entropia | Predição do DC e Huffman | RLE em bytes inteiros |
 | Memória para codificar | Cerca de 4 KB, mais uma faixa se as linhas chegam aos poucos | 4 bytes por coeficiente |
 | Transformada inversa | Sempre a DCT inversa exata | A inversa da transformada escolhida |
@@ -440,22 +440,22 @@ exata. A perda vem da própria aproximação e não some com `k` pequeno.
 
 ### Uso da API
 
-O cabeçalho público é [`include/jpeg_codec.h`](include/jpeg_codec.h).
+O cabeçalho público é [`include/libimage.h`](include/libimage.h).
 
 | Função | Finalidade |
 |---|---|
-| `jpeg_encode_jfif`, `jpeg_encode_jfif_buffer` | Imagem para `.jpg`, por callback ou em um buffer |
-| `jpeg_stream_open`, `jpeg_stream_write_rows`, `jpeg_stream_close` | O mesmo, para uma imagem que chega aos poucos |
-| `jpeg_compress` | Imagem para coeficientes quantizados |
-| `jpeg_decompress` | Coeficientes para uma nova imagem alocada |
-| `jpeg_decompress_into` | O mesmo, em um buffer seu |
-| `jpeg_frame_v4_encode`, `jpeg_frame_v4_decode` | Coeficientes de e para um frame autodescritivo com CRC |
-| `jpeg_frame_v4_info` | Parâmetros e tamanho de um frame, a partir dos 26 primeiros bytes |
-| `jpeg_frame_encode`, `jpeg_frame_decode` | Coeficientes de e para bytes, com cabeçalho mínimo (v3) |
-| `jpeg_frame_payload_encode`, `jpeg_frame_payload_decode` | O mesmo, sem cabeçalho |
-| `jpeg_frame_alloc_compressed` | Aloca a estrutura que o decode preenche |
-| `jpeg_cobs_encode`, `jpeg_cobs_decode` | Byte stuffing para enlaces UART |
-| `jpeg_free_image`, `jpeg_free_compressed` | Liberam o que a biblioteca alocou |
+| `limg_jfif_encode`, `limg_jfif_encode_buffer` | Imagem para `.jpg`, por callback ou em um buffer |
+| `limg_stream_open`, `limg_stream_write_rows`, `limg_stream_close` | O mesmo, para uma imagem que chega aos poucos |
+| `limg_compress` | Imagem para coeficientes quantizados |
+| `limg_decompress` | Coeficientes para uma nova imagem alocada |
+| `limg_decompress_into` | O mesmo, em um buffer seu |
+| `limg_frame_v4_encode`, `limg_frame_v4_decode` | Coeficientes de e para um frame autodescritivo com CRC |
+| `limg_frame_v4_info` | Parâmetros e tamanho de um frame, a partir dos 26 primeiros bytes |
+| `limg_frame_encode`, `limg_frame_decode` | Coeficientes de e para bytes, com cabeçalho mínimo (v3) |
+| `limg_frame_payload_encode`, `limg_frame_payload_decode` | O mesmo, sem cabeçalho |
+| `limg_frame_alloc_compressed` | Aloca a estrutura que o decode preenche |
+| `limg_cobs_encode`, `limg_cobs_decode` | Byte stuffing para enlaces UART |
+| `limg_free_image`, `limg_free_compressed` | Liberam o que a biblioteca alocou |
 
 **Parâmetros**
 
@@ -463,16 +463,16 @@ O cabeçalho público é [`include/jpeg_codec.h`](include/jpeg_codec.h).
   JPEG. Um `k` maior reduz o payload e a qualidade. A faixa válida é 0 < k ≤ 32;
   os experimentos usam de 0,1 a 0,8. Um `.jpg` guarda passos de até 255, limite
   que as tabelas atingem a partir de k = 2, aproximadamente.
-- `JPEG_FLAG_KEEP_COEFFS` preserva os coeficientes anteriores à quantização.
-- `JPEG_FLAG_SKIP_QUANTIZATION` ignora a quantização.
+- `LIMG_FLAG_KEEP_COEFFS` preserva os coeficientes anteriores à quantização.
+- `LIMG_FLAG_SKIP_QUANTIZATION` ignora a quantização.
 
 **Erros.** As funções do codec, do `.jpg` e do frame v4 retornam um
-`jpeg_error_t`, descrito por `jpeg_error_string`. As funções de frame antigas e
+`limg_error_t`, descrito por `limg_error_string`. As funções de frame antigas e
 de COBS retornam o número de bytes, ou um valor negativo em caso de falha.
 
 ### Codificação por faixas
 
-A imagem não precisa estar inteira na memória. Chame `jpeg_stream_write_rows` à
+A imagem não precisa estar inteira na memória. Chame `limg_stream_write_rows` à
 medida que as linhas chegam, em qualquer quantidade, como no
 [exemplo em inglês](#encoding-in-strips). Grupos de 8 linhas contíguas, ou 16 com
 4:2:0, são codificados sem cópia. Outras quantidades passam por um buffer interno
@@ -480,14 +480,14 @@ dessa altura: 30 KB para 640 pixels de largura com 4:2:0.
 
 ### Transmissão
 
-Use `jpeg_frame_v4_encode` e `jpeg_frame_v4_decode`, como no
+Use `limg_frame_v4_encode` e `limg_frame_v4_decode`, como no
 [exemplo em inglês](#sending-a-compressed-image), que também descreve o formato
 dos bytes. O frame leva todos os parâmetros e dois CRC-32, que detectam erros
 acidentais, não adulteração. Em um enlace serial, leia 26 bytes e chame
-`jpeg_frame_v4_info` para saber quantos ainda faltam.
+`limg_frame_v4_info` para saber quantos ainda faltam.
 
-`jpeg_frame_encode` continua gravando a versão 3, sem parâmetros nem checksum: o
-receptor precisa conhecer tudo antes. `jpeg_frame_decode` lê as versões 1 a 3. As
+`limg_frame_encode` continua gravando a versão 3, sem parâmetros nem checksum: o
+receptor precisa conhecer tudo antes. `limg_frame_decode` lê as versões 1 a 3. As
 versões 1 e 2 mantêm o arredondamento original. Frames da versão 3 gravados pela
 libimage 2.0.0 também são aceitos, mas os pixels podem mudar ligeiramente, porque
 a 2.1.0 não arredonda mais entre as duas passadas da inversa.
@@ -524,7 +524,7 @@ Para j=3, a Tabela 2 de [3] traz ganho de codificação de 7,9207 dB, enquanto a
 definição resulta em 7,9204 dB. O teste aceita essa diferença.
 
 `make check-interop` precisa da libjpeg. Ele decodifica 1.500 arquivos `.jpg` com
-ela e confere que as DCTs exatas gravam os mesmos níveis de `jpeg_compress`, e que
+ela e confere que as DCTs exatas gravam os mesmos níveis de `limg_compress`, e que
 cada transformada atinge a qualidade que sua matriz permite.
 
 ### Diferenças em relação ao JPEG
@@ -538,7 +538,7 @@ otimizadas. O resto vale para os dois formatos, salvo indicação.
 - `k` escala diretamente as tabelas de quantização e descarta a fração. Não é a
   qualidade de 1 a 100 de outros encoders.
 - A conversão de cor usa coeficientes de ponto fixo de 8 bits.
-- `jpeg_decompress` amplia a croma por repetição de amostras.
+- `limg_decompress` amplia a croma por repetição de amostras.
 
 As [referências](#references) numeradas estão na seção em inglês. A biblioteca
 nasceu no [IC-JPEG](https://github.com/gbriellma/IC-JPEG), que reúne os

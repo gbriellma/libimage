@@ -40,7 +40,7 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c $(HEADERS)
 
 $(PIC_DIR)/%.o: $(SRC_DIR)/%.c $(HEADERS)
 	@mkdir -p $(PIC_DIR)
-	$(CC) $(CFLAGS) -fPIC -c $< -o $@
+	$(CC) $(CFLAGS) -fPIC -fvisibility=hidden -c $< -o $@
 
 $(LIBRARY): $(LIB_OBJS)
 	@mkdir -p $(BIN_DIR)
@@ -65,7 +65,7 @@ $(BIN_DIR)/process_images: example/process_images.c $(LIBRARY)
 test: $(TEST_BIN) $(LIT_BIN) $(JFIF_BIN) $(V4_BIN) $(ESP_BIN) $(REF_BIN)
 
 # Build and run every test; stops at the first failing suite.
-check: test
+check: test check-symbols
 	./$(TEST_BIN)
 	./$(LIT_BIN)
 	./$(JFIF_BIN)
@@ -88,6 +88,15 @@ $(JFIF_BIN): $(JFIF_SRC) $(LIBRARY)
 $(V4_BIN): $(V4_SRC) $(LIBRARY)
 	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 	@echo "  Test compiled: $@"
+
+# Every global symbol must carry a library prefix, and the shared library must
+# export only the public one, so that no other project can clash with it.
+check-symbols: $(LIBRARY) $(SHARED_LIB)
+	@! nm -g --defined-only $(LIBRARY) | awk 'NF == 3 && $$3 !~ /^(limgi?_|__odr_asan)/' | grep . || \
+		{ echo "[FAIL] symbols without the limg prefix"; exit 1; }
+	@! nm -D --defined-only $(SHARED_LIB) | awk '$$3 !~ /^(limg_|__odr_asan)/' | grep . || \
+		{ echo "[FAIL] internal symbols exported"; exit 1; }
+	@echo "[ok] symbols are prefixed and only the public API is exported"
 
 # Decodes the .jpg output with libjpeg, which must be installed.
 check-interop: $(INTEROP_BIN)
@@ -113,4 +122,4 @@ $(ESP_BIN): $(ESP_SRC) $(LIB_SRCS) $(HEADERS) $(wildcard tests/esp_stub/*.h test
 clean:
 	rm -rf $(BUILD_DIR) $(BIN_DIR)
 
-.PHONY: all clean test check check-interop esp32-reference shared examples
+.PHONY: all clean test check check-symbols check-interop esp32-reference shared examples

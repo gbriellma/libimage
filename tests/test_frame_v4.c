@@ -3,7 +3,7 @@
  * @brief Self-describing frame: round trip, corruption and hostile headers.
  */
 
-#include "jpeg_codec.h"
+#include "libimage.h"
 #include "internal.h"
 
 #include <stdio.h>
@@ -38,77 +38,77 @@ static void seal_header(uint8_t *frame)
     for (int i = 0; i < 4; i++) frame[22 + i] = (uint8_t)(crc >> (24 - 8 * i));
 }
 
-static jpeg_compressed_t *compress(int32_t w, int32_t h, int gray, int method, int ss, uint32_t flags)
+static limg_compressed_t *compress(int32_t w, int32_t h, int gray, int method, int ss, uint32_t flags)
 {
     uint8_t *pixels = malloc((size_t)w * h * 3);
-    jpeg_image_t image = {w, h, gray ? JPEG_COLORSPACE_GRAYSCALE : JPEG_COLORSPACE_RGB, pixels};
-    jpeg_params_t params = {0.37f, (jpeg_dct_method_t)method, (jpeg_subsampling_t)ss, flags};
-    jpeg_compressed_t *comp = NULL;
+    limg_image_t image = {w, h, gray ? LIMG_COLORSPACE_GRAYSCALE : LIMG_COLORSPACE_RGB, pixels};
+    limg_params_t params = {0.37f, (limg_dct_method_t)method, (limg_subsampling_t)ss, flags};
+    limg_compressed_t *comp = NULL;
     if (!pixels) abort();
     for (int32_t i = 0; i < w * h * 3; i++) pixels[i] = (uint8_t)(i * 7 / 3 + (i >> 5) * 11);
-    if (jpeg_compress(&image, &params, &comp) != JPEG_SUCCESS) abort();
+    if (limg_compress(&image, &params, &comp) != LIMG_SUCCESS) abort();
     free(pixels);
     return comp;
 }
 
-static int same_image(jpeg_compressed_t *a, jpeg_compressed_t *b)
+static int same_image(limg_compressed_t *a, limg_compressed_t *b)
 {
-    jpeg_image_t *x = NULL, *y = NULL;
-    int same = jpeg_decompress(a, &x) == JPEG_SUCCESS && jpeg_decompress(b, &y) == JPEG_SUCCESS &&
+    limg_image_t *x = NULL, *y = NULL;
+    int same = limg_decompress(a, &x) == LIMG_SUCCESS && limg_decompress(b, &y) == LIMG_SUCCESS &&
                x->width == y->width && x->height == y->height && x->colorspace == y->colorspace &&
                memcmp(x->data, y->data, (size_t)x->width * x->height *
-                      (x->colorspace == JPEG_COLORSPACE_RGB ? 3 : 1)) == 0;
-    jpeg_free_image(x);
-    jpeg_free_image(y);
+                      (x->colorspace == LIMG_COLORSPACE_RGB ? 3 : 1)) == 0;
+    limg_free_image(x);
+    limg_free_image(y);
     return same;
 }
 
 static void test_round_trip(uint8_t *frame)
 {
-    static const uint32_t FLAGS[] = {0, JPEG_FLAG_SKIP_QUANTIZATION, JPEG_FLAG_KEEP_COEFFS};
+    static const uint32_t FLAGS[] = {0, LIMG_FLAG_SKIP_QUANTIZATION, LIMG_FLAG_KEEP_COEFFS};
     int ok = 1, total = 0;
-    for (int method = 0; method <= JPEG_DCT_IDENTITY; method++)
+    for (int method = 0; method <= LIMG_DCT_IDENTITY; method++)
     for (int ss = 0; ss < 3; ss++) for (int gray = 0; gray < 2; gray++) for (int f = 0; f < 3; f++) {
-        jpeg_compressed_t *comp = compress(37, 21, gray, method, ss, FLAGS[f]), *back = NULL;
-        jpeg_frame_info_t info;
+        limg_compressed_t *comp = compress(37, 21, gray, method, ss, FLAGS[f]), *back = NULL;
+        limg_frame_info_t info;
         size_t length = 0;
         total++;
-        ok &= jpeg_frame_v4_encode(comp, frame, CAPACITY, &length) == JPEG_SUCCESS &&
-              jpeg_frame_v4_info(frame, JPEG_FRAME_V4_HEADER_SIZE, &info) == JPEG_SUCCESS &&
+        ok &= limg_frame_v4_encode(comp, frame, CAPACITY, &length) == LIMG_SUCCESS &&
+              limg_frame_v4_info(frame, LIMG_FRAME_V4_HEADER_SIZE, &info) == LIMG_SUCCESS &&
               info.frame_size == length && info.width == 37 && info.height == 21 &&
               info.quality_factor == comp->quality_factor && (int)info.dct_method == method &&
-              jpeg_frame_v4_decode(frame, length, &back) == JPEG_SUCCESS && same_image(comp, back);
-        jpeg_free_compressed(back);
-        jpeg_free_compressed(comp);
+              limg_frame_v4_decode(frame, length, &back) == LIMG_SUCCESS && same_image(comp, back);
+        limg_free_compressed(back);
+        limg_free_compressed(comp);
     }
     CHECK(ok, "%d frames decode without outside parameters", total);
 
-    jpeg_compressed_t *comp = compress(16, 16, 0, JPEG_DCT_RDCT, 0, 0), *back = NULL;
+    limg_compressed_t *comp = compress(16, 16, 0, LIMG_DCT_RDCT, 0, 0), *back = NULL;
     size_t length = 0;
-    comp->flags |= JPEG_FLAG_LEGACY_DECODE;
-    CHECK(jpeg_frame_v4_encode(comp, frame, CAPACITY, &length) == JPEG_SUCCESS &&
-          jpeg_frame_v4_decode(frame, length, &back) == JPEG_SUCCESS &&
-          (back->flags & JPEG_FLAG_LEGACY_DECODE) && same_image(comp, back),
+    comp->flags |= LIMG_FLAG_LEGACY_DECODE;
+    CHECK(limg_frame_v4_encode(comp, frame, CAPACITY, &length) == LIMG_SUCCESS &&
+          limg_frame_v4_decode(frame, length, &back) == LIMG_SUCCESS &&
+          (back->flags & LIMG_FLAG_LEGACY_DECODE) && same_image(comp, back),
           "data from an older frame keeps its rounding");
-    jpeg_free_compressed(back);
-    jpeg_free_compressed(comp);
+    limg_free_compressed(back);
+    limg_free_compressed(comp);
 }
 
 static void test_corruption(uint8_t *frame)
 {
-    jpeg_compressed_t *comp = compress(24, 16, 0, JPEG_DCT_SILVEIRA_J7, JPEG_SUBSAMP_420, 0), *back;
-    jpeg_frame_info_t info;
+    limg_compressed_t *comp = compress(24, 16, 0, LIMG_DCT_SILVEIRA_J7, LIMG_SUBSAMP_420, 0), *back;
+    limg_frame_info_t info;
     size_t length = 0, needed;
     int detected = 1, truncated = 1, small = 1;
 
-    if (jpeg_frame_v4_encode(comp, frame, CAPACITY, &length) != JPEG_SUCCESS) abort();
+    if (limg_frame_v4_encode(comp, frame, CAPACITY, &length) != LIMG_SUCCESS) abort();
     CHECK(reference_crc((const uint8_t *)"123456789", 9) == 0xCBF43926u &&
           reference_crc(frame, 22) == ((uint32_t)frame[22] << 24 | (uint32_t)frame[23] << 16 |
                                        (uint32_t)frame[24] << 8 | frame[25]),
           "checksum is the standard CRC-32");
     for (size_t bit = 0; bit < length * 8; bit++) {
         frame[bit / 8] ^= (uint8_t)(1u << bit % 8);
-        detected &= jpeg_frame_v4_decode(frame, length, &back) != JPEG_SUCCESS && back == NULL;
+        detected &= limg_frame_v4_decode(frame, length, &back) != LIMG_SUCCESS && back == NULL;
         frame[bit / 8] ^= (uint8_t)(1u << bit % 8);
     }
     CHECK(detected, "any single flipped bit out of %zu is detected", length * 8);
@@ -118,44 +118,44 @@ static void test_corruption(uint8_t *frame)
         if (!exact) abort();
         memcpy(exact, frame, n);
         exact = realloc(exact, n ? n : 1);
-        truncated &= jpeg_frame_v4_decode(exact, n, &back) == JPEG_ERROR_INVALID_FRAME;
-        small &= jpeg_frame_v4_encode(comp, exact, n, &needed) == JPEG_ERROR_BUFFER_TOO_SMALL;
+        truncated &= limg_frame_v4_decode(exact, n, &back) == LIMG_ERROR_INVALID_FRAME;
+        small &= limg_frame_v4_encode(comp, exact, n, &needed) == LIMG_ERROR_BUFFER_TOO_SMALL;
         free(exact);
     }
     CHECK(truncated, "truncated frames are rejected");
     CHECK(small, "short output buffers are rejected");
     comp->y_quantized[0] = 40000;
-    CHECK(jpeg_frame_v4_encode(comp, frame, CAPACITY, &needed) == JPEG_ERROR_INVALID_FRAME,
+    CHECK(limg_frame_v4_encode(comp, frame, CAPACITY, &needed) == LIMG_ERROR_INVALID_FRAME,
           "levels beyond 16 bits are not blamed on the buffer");
     comp->y_quantized[0] = 0;
-    if (jpeg_frame_v4_encode(comp, frame, CAPACITY, &length) != JPEG_SUCCESS) abort();
-    CHECK(jpeg_frame_decode(frame, (int32_t)length, comp) < 0, "v3 decoder refuses a v4 frame");
+    if (limg_frame_v4_encode(comp, frame, CAPACITY, &length) != LIMG_SUCCESS) abort();
+    CHECK(limg_frame_decode(frame, (int32_t)length, comp) < 0, "v3 decoder refuses a v4 frame");
 
     /* Correct checksum, hostile contents: a huge image in a small frame. */
-    if (jpeg_frame_v4_encode(comp, frame, CAPACITY, &length) != JPEG_SUCCESS) abort();
+    if (limg_frame_v4_encode(comp, frame, CAPACITY, &length) != LIMG_SUCCESS) abort();
     frame[6] = 0; frame[7] = 0; frame[8] = 0xFF; frame[9] = 0xFF;
     frame[10] = 0; frame[11] = 0; frame[12] = 0xFF; frame[13] = 0xFF;
     seal_header(frame);
-    CHECK(jpeg_frame_v4_info(frame, length, &info) == JPEG_ERROR_INVALID_FRAME,
+    CHECK(limg_frame_v4_info(frame, length, &info) == LIMG_ERROR_INVALID_FRAME,
           "dimensions that the payload cannot fill are rejected before allocating");
-    jpeg_free_compressed(comp);
+    limg_free_compressed(comp);
 
-    static const struct { int offset; uint8_t value; jpeg_error_t error; const char *name; } BAD[] = {
-        {6, 0x80, JPEG_ERROR_INVALID_DIMENSIONS, "negative width"},
-        {14, 0xFF, JPEG_ERROR_INVALID_QUALITY, "negative quality factor"},
-        {18, 6, JPEG_ERROR_INVALID_METHOD, "unknown transform"},
-        {19, 2, JPEG_ERROR_INVALID_COLORSPACE, "unknown color space"},
-        {20, 3, JPEG_ERROR_INVALID_SUBSAMPLING, "unknown subsampling"},
-        {21, 2, JPEG_ERROR_INVALID_FRAME, "unknown flag"},
-        {2, 0xFF, JPEG_ERROR_INVALID_FRAME, "payload above the limit"},
+    static const struct { int offset; uint8_t value; limg_error_t error; const char *name; } BAD[] = {
+        {6, 0x80, LIMG_ERROR_INVALID_DIMENSIONS, "negative width"},
+        {14, 0xFF, LIMG_ERROR_INVALID_QUALITY, "negative quality factor"},
+        {18, 6, LIMG_ERROR_INVALID_METHOD, "unknown transform"},
+        {19, 2, LIMG_ERROR_INVALID_COLORSPACE, "unknown color space"},
+        {20, 3, LIMG_ERROR_INVALID_SUBSAMPLING, "unknown subsampling"},
+        {21, 2, LIMG_ERROR_INVALID_FRAME, "unknown flag"},
+        {2, 0xFF, LIMG_ERROR_INVALID_FRAME, "payload above the limit"},
     };
     for (size_t i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) {
         comp = compress(8, 8, 0, 0, 0, 0);
-        if (jpeg_frame_v4_encode(comp, frame, CAPACITY, &length) != JPEG_SUCCESS) abort();
+        if (limg_frame_v4_encode(comp, frame, CAPACITY, &length) != LIMG_SUCCESS) abort();
         frame[BAD[i].offset] = BAD[i].value;
         seal_header(frame);
-        CHECK(jpeg_frame_v4_info(frame, length, &info) == BAD[i].error, "rejects %s", BAD[i].name);
-        jpeg_free_compressed(comp);
+        CHECK(limg_frame_v4_info(frame, length, &info) == BAD[i].error, "rejects %s", BAD[i].name);
+        limg_free_compressed(comp);
     }
 }
 
@@ -163,7 +163,7 @@ int main(void)
 {
     uint8_t *frame = malloc(CAPACITY);
     if (!frame) return 1;
-    printf("libimage frame v4 tests %s\n", jpeg_version());
+    printf("libimage frame v4 tests %s\n", limg_version());
     test_round_trip(frame);
     test_corruption(frame);
     free(frame);

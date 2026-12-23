@@ -5,7 +5,7 @@
  * test_libjpeg.c checks the content with an independent decoder.
  */
 
-#include "jpeg_codec.h"
+#include "libimage.h"
 #include "internal.h"
 
 #include <stdio.h>
@@ -90,7 +90,7 @@ static void test_streaming(void)
     static const int32_t SIZES[][2] = {{1, 1}, {8, 8}, {17, 9}, {33, 47}, {64, 48}};
     int structure = 1, chunks = 1, strides = 1, measured = 1, total = 0;
 
-    for (int m = 0; m < JPEG_DCT_IDENTITY; m++)
+    for (int m = 0; m < LIMG_DCT_IDENTITY; m++)
     for (int ss = 0; ss < 3; ss++)
     for (int gray = 0; gray < 2; gray++)
     for (size_t z = 0; z < sizeof(SIZES) / sizeof(SIZES[0]); z++) {
@@ -99,32 +99,32 @@ static void test_streaming(void)
         size_t row = (size_t)w * channels, padded = row + 5, capacity = 65536, length = 0, needed = 0;
         uint8_t *pixels = make_pixels(w, h, channels);
         uint8_t *loose = malloc(padded * h), *a = malloc(capacity), *b = malloc(capacity);
-        jpeg_image_t image = {w, h, gray ? JPEG_COLORSPACE_GRAYSCALE : JPEG_COLORSPACE_RGB, pixels};
-        jpeg_params_t params = {0.3f, (jpeg_dct_method_t)m, (jpeg_subsampling_t)ss, 0};
+        limg_image_t image = {w, h, gray ? LIMG_COLORSPACE_GRAYSCALE : LIMG_COLORSPACE_RGB, pixels};
+        limg_params_t params = {0.3f, (limg_dct_method_t)m, (limg_subsampling_t)ss, 0};
         if (!loose || !a || !b) abort();
         for (int32_t y = 0; y < h; y++) memcpy(loose + padded * y, pixels + row * y, row);
 
         total++;
-        structure &= jpeg_encode_jfif_buffer(&image, &params, a, capacity, &length) == JPEG_SUCCESS &&
+        structure &= limg_jfif_encode_buffer(&image, &params, a, capacity, &length) == LIMG_SUCCESS &&
                      valid_structure(a, length, (uint32_t)w, (uint32_t)h, channels);
-        measured &= jpeg_encode_jfif_buffer(&image, &params, NULL, 0, &needed) ==
-                        JPEG_ERROR_BUFFER_TOO_SMALL && needed == length;
-        measured &= jpeg_encode_jfif_buffer(&image, &params, b, length, &needed) == JPEG_SUCCESS;
-        measured &= jpeg_encode_jfif_buffer(&image, &params, b, length - 1, &needed) ==
-                        JPEG_ERROR_BUFFER_TOO_SMALL && needed == length;
+        measured &= limg_jfif_encode_buffer(&image, &params, NULL, 0, &needed) ==
+                        LIMG_ERROR_BUFFER_TOO_SMALL && needed == length;
+        measured &= limg_jfif_encode_buffer(&image, &params, b, length, &needed) == LIMG_SUCCESS;
+        measured &= limg_jfif_encode_buffer(&image, &params, b, length - 1, &needed) ==
+                        LIMG_ERROR_BUFFER_TOO_SMALL && needed == length;
 
         for (int with_stride = 0; with_stride < 2; with_stride++) {
             sink_t sink = {b, 0, capacity, -1};
-            jpeg_stream_t *s = NULL;
-            int ok = jpeg_stream_open(w, h, image.colorspace, &params, sink_write, &sink, &s) == JPEG_SUCCESS;
+            limg_stream_t *s = NULL;
+            int ok = limg_stream_open(w, h, image.colorspace, &params, sink_write, &sink, &s) == LIMG_SUCCESS;
             for (int32_t y = 0; ok && y < h;) {
                 int32_t count = 1 + (int32_t)(next_random() % 20);
                 if (count > h - y) count = h - y;
-                ok = jpeg_stream_write_rows(s, with_stride ? loose + padded * y : pixels + row * y,
-                                            with_stride ? padded : 0, count) == JPEG_SUCCESS;
+                ok = limg_stream_write_rows(s, with_stride ? loose + padded * y : pixels + row * y,
+                                            with_stride ? padded : 0, count) == LIMG_SUCCESS;
                 y += count;
             }
-            ok &= jpeg_stream_close(s) == JPEG_SUCCESS;
+            ok &= limg_stream_close(s) == LIMG_SUCCESS;
             ok &= sink.length == length && memcmp(a, b, length) == 0;
             if (with_stride) strides &= ok; else chunks &= ok;
         }
@@ -139,44 +139,44 @@ static void test_streaming(void)
 static void test_errors(void)
 {
     uint8_t *pixels = make_pixels(64, 64, 3), *out = malloc(65536);
-    jpeg_image_t image = {64, 64, JPEG_COLORSPACE_RGB, pixels};
-    jpeg_params_t params = {0.1f, JPEG_DCT_LOEFFLER, JPEG_SUBSAMP_420, 0}, bad;
+    limg_image_t image = {64, 64, LIMG_COLORSPACE_RGB, pixels};
+    limg_params_t params = {0.1f, LIMG_DCT_LOEFFLER, LIMG_SUBSAMP_420, 0}, bad;
     sink_t sink = {out, 0, 65536, -1};
-    jpeg_stream_t *s = NULL;
+    limg_stream_t *s = NULL;
     size_t length;
     int all = 1, writes;
 
     if (!out) abort();
     for (int32_t i = 0; i < 4; i++) {
         static const int32_t BAD[4][2] = {{0, 8}, {8, -1}, {65536, 8}, {8, 65536}};
-        all &= jpeg_stream_open(BAD[i][0], BAD[i][1], JPEG_COLORSPACE_RGB, &params, sink_write,
-                                &sink, &s) == JPEG_ERROR_INVALID_DIMENSIONS && s == NULL;
+        all &= limg_stream_open(BAD[i][0], BAD[i][1], LIMG_COLORSPACE_RGB, &params, sink_write,
+                                &sink, &s) == LIMG_ERROR_INVALID_DIMENSIONS && s == NULL;
     }
     CHECK(all, "rejects dimensions that a .jpg cannot store");
-    bad = params; bad.dct_method = JPEG_DCT_IDENTITY;
-    CHECK(jpeg_encode_jfif(&image, &bad, sink_write, &sink) == JPEG_ERROR_INVALID_METHOD,
+    bad = params; bad.dct_method = LIMG_DCT_IDENTITY;
+    CHECK(limg_jfif_encode(&image, &bad, sink_write, &sink) == LIMG_ERROR_INVALID_METHOD,
           "rejects the identity transform");
     bad = params; bad.quality_factor = 0.0f;
-    CHECK(jpeg_encode_jfif(&image, &bad, sink_write, &sink) == JPEG_ERROR_INVALID_QUALITY,
+    CHECK(limg_jfif_encode(&image, &bad, sink_write, &sink) == LIMG_ERROR_INVALID_QUALITY,
           "rejects an invalid quality factor");
-    CHECK(jpeg_encode_jfif(&image, &params, NULL, NULL) == JPEG_ERROR_NULL_POINTER &&
-          jpeg_encode_jfif_buffer(&image, &params, NULL, 1, &length) == JPEG_ERROR_NULL_POINTER,
+    CHECK(limg_jfif_encode(&image, &params, NULL, NULL) == LIMG_ERROR_NULL_POINTER &&
+          limg_jfif_encode_buffer(&image, &params, NULL, 1, &length) == LIMG_ERROR_NULL_POINTER,
           "rejects null outputs");
 
-    CHECK(jpeg_stream_open(64, 64, JPEG_COLORSPACE_RGB, &params, sink_write, &sink, &s) == JPEG_SUCCESS &&
-          jpeg_stream_write_rows(s, pixels, 0, 65) == JPEG_ERROR_INVALID_DIMENSIONS &&
-          jpeg_stream_write_rows(s, pixels, 191, 1) == JPEG_ERROR_INVALID_DIMENSIONS &&
-          jpeg_stream_write_rows(s, pixels, 0, 63) == JPEG_SUCCESS &&
-          jpeg_stream_close(s) == JPEG_ERROR_INCOMPLETE_IMAGE,
+    CHECK(limg_stream_open(64, 64, LIMG_COLORSPACE_RGB, &params, sink_write, &sink, &s) == LIMG_SUCCESS &&
+          limg_stream_write_rows(s, pixels, 0, 65) == LIMG_ERROR_INVALID_DIMENSIONS &&
+          limg_stream_write_rows(s, pixels, 191, 1) == LIMG_ERROR_INVALID_DIMENSIONS &&
+          limg_stream_write_rows(s, pixels, 0, 63) == LIMG_SUCCESS &&
+          limg_stream_close(s) == LIMG_ERROR_INCOMPLETE_IMAGE,
           "reports extra rows, a short stride and missing rows");
 
     /* Fail at every possible write in turn. */
     sink.length = 0;
-    all = jpeg_encode_jfif(&image, &params, sink_write, &sink) == JPEG_SUCCESS;
+    all = limg_jfif_encode(&image, &params, sink_write, &sink) == LIMG_SUCCESS;
     writes = (int)((sink.length + 511) / 512);
     for (int i = 0; i < writes; i++) {
         sink_t failing = {out, 0, 65536, i};
-        all &= jpeg_encode_jfif(&image, &params, sink_write, &failing) == JPEG_ERROR_WRITE_FAILED;
+        all &= limg_jfif_encode(&image, &params, sink_write, &failing) == LIMG_ERROR_WRITE_FAILED;
     }
     CHECK(all && writes > 3, "reports a failure in any of %d writes", writes);
     free(pixels); free(out);
@@ -191,18 +191,18 @@ static void test_quantization(void)
 
     for (size_t q = 0; q < sizeof(STEPS) / sizeof(STEPS[0]); q++) {
         for (int i = 0; i < 64; i++) table[i] = STEPS[q];
-        for (int m = 0; m < JPEG_DCT_IDENTITY; m++) {
+        for (int m = 0; m < LIMG_DCT_IDENTITY; m++) {
             static const double NORM2[5][8] = {
                 {1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1},
                 {8, 6, 4, 6, 8, 6, 4, 6}, {8, 4, 4, 4, 8, 4, 4, 4},
                 {32, 18, 16, 18, 32, 18, 16, 18}
             };
-            quant_reciprocals(table, (jpeg_dct_method_t)m, reciprocals);
+            limgi_quant_reciprocals(table, (limg_dct_method_t)m, reciprocals);
             for (int32_t v = -32768; v <= 32768; v += 64) {
                 for (int i = 0; i < 64; i++) block[i] = v + i;
-                quantize_reciprocal(block, reciprocals, got);
-                if (m <= JPEG_DCT_MATRIX) {
-                    quantize(block, table, expected);
+                limgi_quantize_reciprocal(block, reciprocals, got);
+                if (m <= LIMG_DCT_MATRIX) {
+                    limgi_quantize(block, table, expected);
                     same &= memcmp(expected, got, sizeof(got)) == 0;
                 }
                 for (int i = 0; i < 64; i++) {
@@ -213,12 +213,12 @@ static void test_quantization(void)
         }
     }
     CHECK(same, "reciprocal quantization equals division for integer steps");
-    CHECK(exact, "approximate transforms quantize by the step in the file");
+    CHECK(exact, "approximate transforms limgi_quantize by the step in the file");
 }
 
 int main(void)
 {
-    printf("libimage .jpg encoder tests %s\n", jpeg_version());
+    printf("libimage .jpg encoder tests %s\n", limg_version());
     test_streaming();
     test_errors();
     test_quantization();

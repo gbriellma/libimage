@@ -156,7 +156,7 @@ static void inverse_j7(const int32_t *src, int32_t *dst)
 }
 
 #define DEFINE_SILVEIRA(N, SCALE)                                              \
-    void dct_silveira_j##N##_2d(const int32_t *in, int32_t *out)               \
+    void limgi_dct_silveira_j##N##_2d(const int32_t *in, int32_t *out)               \
     {                                                                          \
         int32_t tmp[64];                                                       \
         const int32_t *row_in = in;                                            \
@@ -169,12 +169,12 @@ static void inverse_j7(const int32_t *src, int32_t *dst)
         transpose_8x8(out);                                                    \
     }                                                                          \
                                                                                \
-    void idct_silveira_j##N##_2d(const int32_t *in, int32_t *out)              \
+    void limgi_idct_silveira_j##N##_2d(const int32_t *in, int32_t *out)              \
     {                                                                          \
         inverse_int_2d(in, out, inverse_j##N, SCALE);                          \
     }                                                                          \
                                                                                \
-    void idct_silveira_j##N##_legacy_2d(const int32_t *in, int32_t *out)       \
+    void limgi_idct_silveira_j##N##_legacy_2d(const int32_t *in, int32_t *out)       \
     {                                                                          \
         inverse_int_legacy_2d(in, out, inverse_j##N, SCALE);                   \
     }

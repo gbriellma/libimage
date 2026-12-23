@@ -3,7 +3,7 @@
 #include "../include/internal.h"
 
 /* Standard JPEG luminance table (Q=50) */
-const int32_t Q50_LUMA[64] = {
+const int32_t limgi_Q50_LUMA[64] = {
     16, 11, 10, 16,  24,  40,  51,  61,
     12, 12, 14, 19,  26,  58,  60,  55,
     14, 13, 16, 24,  40,  57,  69,  56,
@@ -14,7 +14,7 @@ const int32_t Q50_LUMA[64] = {
     72, 92, 95, 98, 112, 100, 103,  99
 };
 
-const int32_t Q50_CHROMA[64] = {
+const int32_t limgi_Q50_CHROMA[64] = {
     17, 18, 24, 47, 99, 99, 99, 99,
     18, 21, 26, 66, 99, 99, 99, 99,
     24, 26, 56, 99, 99, 99, 99, 99,
@@ -26,7 +26,7 @@ const int32_t Q50_CHROMA[64] = {
 };
 
 /* Zigzag scan order */
-const int32_t ZIGZAG_ORDER[64] = {
+const int32_t limgi_ZIGZAG_ORDER[64] = {
      0,  1,  5,  6, 14, 15, 27, 28,
      2,  4,  7, 13, 16, 26, 29, 42,
      3,  8, 12, 17, 25, 30, 41, 43,
@@ -37,7 +37,7 @@ const int32_t ZIGZAG_ORDER[64] = {
     35, 36, 48, 49, 57, 58, 62, 63
 };
 
-void quantize(const int32_t dct_block[64], const int32_t quant_table[64],
+void limgi_quantize(const int32_t dct_block[64], const int32_t quant_table[64],
               int32_t output[64]) {
     for (int i = 0; i < 64; i++) {
         int32_t value = dct_block[i];
@@ -50,7 +50,7 @@ void quantize(const int32_t dct_block[64], const int32_t quant_table[64],
 
 /* Dequantization. A valid encoder never exceeds DEQUANT_LIMIT; corrupted or
  * hostile payloads can, and must not overflow the inverse transforms. */
-void dequantize(const int32_t quant_block[64], const int32_t quant_table[64],
+void limgi_dequantize(const int32_t quant_block[64], const int32_t quant_table[64],
                 int32_t output[64]) {
     for (int i = 0; i < 64; i++) {
         int64_t value = (int64_t)quant_block[i] * quant_table[i];
@@ -61,7 +61,7 @@ void dequantize(const int32_t quant_block[64], const int32_t quant_table[64],
 }
 
 /* Scale quantization table with integer factor (no float) */
-void scale_quant_table(const int32_t base_table[64], float k,
+void limgi_scale_quant_table(const int32_t base_table[64], float k,
                        int32_t output[64]) {
     for (int i = 0; i < 64; i++) {
         int32_t scaled = (int32_t)(base_table[i] * k);
@@ -93,7 +93,7 @@ static const int32_t APPROX_NORM_1024[8] = {
     2896, 2508, 2048, 2508, 2896, 2508, 2048, 2508
 };
 
-void apply_approx_norm_correction(int32_t quant_table[64]) {
+void limgi_apply_approx_norm_correction(int32_t quant_table[64]) {
     for (int i = 0; i < 8; i++) {
         for (int j = 0; j < 8; j++) {
             int32_t q = quant_table[i*8+j];
@@ -122,7 +122,7 @@ static const int32_t CLASS_NORM_1024[8][8] = {
     {5792, 4344, 4096, 4344, 5792, 4344, 4096, 4344},
 };
 
-void apply_class_norm_correction(int32_t *quant_table, int j)
+void limgi_apply_class_norm_correction(int32_t *quant_table, int j)
 {
     if (!quant_table || (j != 3 && j != 7)) return;
 
@@ -141,15 +141,15 @@ void apply_class_norm_correction(int32_t *quant_table, int j)
 
 /* 2^31 / (q * norm_i * norm_j), rounded up. |coefficient| <= 2^15 keeps the
  * excess far below the distance to the next rounding threshold, so an integer
- * step gives exactly the result of quantize(). */
-void quant_reciprocals(const int32_t quant_table[64], jpeg_dct_method_t method,
+ * step gives exactly the result of limgi_quantize(). */
+void limgi_quant_reciprocals(const int32_t quant_table[64], limg_dct_method_t method,
                        uint32_t reciprocals[64])
 {
     static const int32_t ORTHONORMAL_1024[8] = {1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024};
     const int32_t *norm = ORTHONORMAL_1024;
-    if (method == JPEG_DCT_RDCT) norm = APPROX_NORM_1024;
-    if (method == JPEG_DCT_SILVEIRA_J3) norm = CLASS_NORM_1024[3];
-    if (method == JPEG_DCT_SILVEIRA_J7) norm = CLASS_NORM_1024[7];
+    if (method == LIMG_DCT_RDCT) norm = APPROX_NORM_1024;
+    if (method == LIMG_DCT_SILVEIRA_J3) norm = CLASS_NORM_1024[3];
+    if (method == LIMG_DCT_SILVEIRA_J7) norm = CLASS_NORM_1024[7];
 
     for (int i = 0; i < 64; i++) {
         uint64_t step = (uint64_t)quant_table[i] * (uint32_t)norm[i / 8] * (uint32_t)norm[i % 8];
@@ -157,7 +157,7 @@ void quant_reciprocals(const int32_t quant_table[64], jpeg_dct_method_t method,
     }
 }
 
-void quantize_reciprocal(const int32_t dct_block[64], const uint32_t reciprocals[64],
+void limgi_quantize_reciprocal(const int32_t dct_block[64], const uint32_t reciprocals[64],
                          int32_t output[64])
 {
     for (int i = 0; i < 64; i++) {
@@ -169,14 +169,14 @@ void quantize_reciprocal(const int32_t dct_block[64], const uint32_t reciprocals
     }
 }
 
-void legacy_quant_table(const int32_t base[64], float k, jpeg_dct_method_t method,
+void limgi_legacy_quant_table(const int32_t base[64], float k, limg_dct_method_t method,
                         int32_t output[64])
 {
     int32_t fixed = (int32_t)roundf(k * 1024.0f);
     const int32_t *norm = NULL;
-    if (method == JPEG_DCT_RDCT) norm = APPROX_NORM_1024;
-    if (method == JPEG_DCT_SILVEIRA_J3) norm = CLASS_NORM_1024[3];
-    if (method == JPEG_DCT_SILVEIRA_J7) norm = CLASS_NORM_1024[7];
+    if (method == LIMG_DCT_RDCT) norm = APPROX_NORM_1024;
+    if (method == LIMG_DCT_SILVEIRA_J3) norm = CLASS_NORM_1024[3];
+    if (method == LIMG_DCT_SILVEIRA_J7) norm = CLASS_NORM_1024[7];
     for (int i = 0; i < 64; i++) {
         int32_t q = (base[i] * fixed) >> 10;
         if (q < 1) q = 1;

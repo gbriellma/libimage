@@ -6,7 +6,7 @@
  * is no byte stuffing, since the length is known. Ones fill the last byte.
  */
 
-#include "../include/entropy.h"
+#include "entropy.h"
 
 typedef struct {
     uint8_t *out;

@@ -1,6 +1,6 @@
 /* colorspace.c - RGB/YCbCr conversion (ITU-R BT.601) */
 
-#include "../include/internal.h"
+#include "internal.h"
 
 /* ── Constantes de ponto fixo (fator 256, shift 8) ──────────────────────────
  * BT.601 com arredondamento: coef × 256, >> 8 no final.

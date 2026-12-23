@@ -9,9 +9,9 @@
  * reconstructs it with the exact inverse DCT.
  */
 
-#include "../include/libimage.h"
-#include "../include/internal.h"
-#include "../include/entropy.h"
+#include "libimage.h"
+#include "internal.h"
+#include "entropy.h"
 
 #define JFIF_MAX_DIMENSION 65535
 

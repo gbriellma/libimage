@@ -1,7 +1,7 @@
 #ifndef DCT_FLOAT_H
 #define DCT_FLOAT_H
 
-#include "../include/internal.h"
+#include "internal.h"
 
 typedef void (*float_transform_1d)(const float *, float *);
 

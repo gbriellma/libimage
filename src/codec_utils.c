@@ -4,8 +4,8 @@
  *           limg_error_string.
  */
 
-#include "../include/libimage.h"
-#include "../include/internal.h"
+#include "libimage.h"
+#include "internal.h"
 #include <stdio.h>
 
 void limg_free_compressed(limg_compressed_t *compressed) {

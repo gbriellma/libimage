@@ -12,7 +12,7 @@
  * limgi_dequantize() bounds the coefficients to DEQUANT_LIMIT = 2^18, so the largest
  * intermediate is 76^2 * 2^18 < 2^31. */
 
-#include "../include/internal.h"
+#include "internal.h"
 
 typedef void (*int_transform_1d)(const int32_t x[8], int32_t y[8]);
 

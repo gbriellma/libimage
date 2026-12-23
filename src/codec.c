@@ -3,8 +3,8 @@
  * v2: block-based pipeline, grayscale fast path, subsampling, enum validation.
  */
 
-#include "../include/libimage.h"
-#include "../include/internal.h"
+#include "libimage.h"
+#include "internal.h"
 #include <stdlib.h>
 #include <string.h>
 #ifndef ESP_PLATFORM

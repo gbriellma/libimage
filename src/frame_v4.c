@@ -1,8 +1,8 @@
 /* frame_v4.c - Self-describing frame with CRC-32; layout in libimage.h */
 
-#include "../include/libimage.h"
-#include "../include/internal.h"
-#include "../include/entropy.h"
+#include "libimage.h"
+#include "internal.h"
+#include "entropy.h"
 
 #define FRAME_V4_VERSION 4u
 #define CODEC_FLAGS      (LIMG_FLAG_SKIP_QUANTIZATION | LIMG_FLAG_LEGACY_DECODE)

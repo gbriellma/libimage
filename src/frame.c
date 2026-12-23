@@ -14,9 +14,9 @@
  * colorspace, subsampling, quality factor, method and flags.
  */
 
-#include "../include/libimage.h"
-#include "../include/internal.h"
-#include "../include/entropy.h"
+#include "libimage.h"
+#include "internal.h"
+#include "entropy.h"
 
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"

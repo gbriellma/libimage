@@ -63,10 +63,10 @@ shared: $(SHARED_LIB)
 examples: $(BIN_DIR)/example $(BIN_DIR)/process_images
 
 $(BIN_DIR)/example: example/example.c $(LIBRARY)
-	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	$(CC) $(CFLAGS) -Isrc $< $(LIBRARY) -lm -o $@
 
 $(BIN_DIR)/process_images: example/process_images.c $(LIBRARY)
-	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	$(CC) $(CFLAGS) -Isrc $< $(LIBRARY) -lm -o $@
 
 test: $(TEST_BIN) $(LIT_BIN) $(JFIF_BIN) $(FMT_BIN) $(OPT_BIN) $(V4_BIN) $(ESP_BIN) $(RED_BIN) $(REF_BIN)
 
@@ -82,27 +82,27 @@ check: test check-symbols check-reduced
 	./$(REF_BIN) --check
 
 $(TEST_BIN): $(TEST_SRC) $(LIBRARY)
-	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	$(CC) $(CFLAGS) -Isrc $< $(LIBRARY) -lm -o $@
 	@echo "  Test compiled: $@"
 
 $(LIT_BIN): $(LIT_SRC) $(LIBRARY)
-	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	$(CC) $(CFLAGS) -Isrc $< $(LIBRARY) -lm -o $@
 	@echo "  Test compiled: $@"
 
 $(JFIF_BIN): $(JFIF_SRC) $(LIBRARY)
-	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	$(CC) $(CFLAGS) -Isrc $< $(LIBRARY) -lm -o $@
 	@echo "  Test compiled: $@"
 
 $(FMT_BIN): $(FMT_SRC) $(LIBRARY)
-	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	$(CC) $(CFLAGS) -Isrc $< $(LIBRARY) -lm -o $@
 	@echo "  Test compiled: $@"
 
 $(OPT_BIN): $(OPT_SRC) $(LIBRARY)
-	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	$(CC) $(CFLAGS) -Isrc $< $(LIBRARY) -lm -o $@
 	@echo "  Test compiled: $@"
 
 $(V4_BIN): $(V4_SRC) $(LIBRARY)
-	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	$(CC) $(CFLAGS) -Isrc $< $(LIBRARY) -lm -o $@
 	@echo "  Test compiled: $@"
 
 # Everything optional off but one transform; the linker must drop the others.
@@ -132,7 +132,7 @@ check-interop: $(INTEROP_BIN)
 	./$(INTEROP_BIN)
 
 $(INTEROP_BIN): tests/test_libjpeg.c $(LIBRARY)
-	$(CC) $(CFLAGS) $< $(LIBRARY) -ljpeg -lm -o $@
+	$(CC) $(CFLAGS) -Isrc $< $(LIBRARY) -ljpeg -lm -o $@
 
 # Expected output of the ESP32 benchmark. Run after changing the encoder.
 esp32-reference: $(REF_BIN)
@@ -140,7 +140,7 @@ esp32-reference: $(REF_BIN)
 	mv $(BIN_DIR)/reference.h $(BENCH)/main/reference.h
 
 $(REF_BIN): $(BENCH)/reference.c $(wildcard $(BENCH)/main/*.h) $(LIBRARY)
-	$(CC) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+	$(CC) $(CFLAGS) -Isrc $< $(LIBRARY) -lm -o $@
 
 # Compiles the library sources again, with the ESP code path enabled.
 $(ESP_BIN): $(ESP_SRC) $(LIB_SRCS) $(HEADERS) $(wildcard tests/esp_stub/*.h tests/esp_stub/freertos/*.h)

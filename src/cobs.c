@@ -14,7 +14,7 @@
  *            IEEE/ACM Transactions on Networking, 1999.
  */
 
-#include "../include/libimage.h"
+#include "libimage.h"
 
 int32_t limg_cobs_encode(const uint8_t *input, int32_t input_len,
                          uint8_t *output, int32_t max_len)

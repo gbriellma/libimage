@@ -1,6 +1,6 @@
 /* utils.c - Conversion between pixels and 8x8 blocks, one block at a time */
 
-#include "../include/internal.h"
+#include "internal.h"
 
 /* BT.601 fixed-point coefficients (shift 8) - same as colorspace.c */
 #define YR  77

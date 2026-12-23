@@ -4,7 +4,7 @@ libimage_wrapper.py - Python ctypes wrapper for the canonical int32 libimage cod
 API notes:
   - jpeg_params_t uses subsampling + flags
   - jpeg_compressed_t persists colorspace, subsampling and flags
-  - minimal frame transport uses a 3-byte header [magic][len_hi][len_lo]
+  - frame transport uses a 6-byte header [0xA7][version][len_be32]
   - decode context for frames is supplied by the caller
   - Grayscale: cb/cr pointers may be NULL
 
@@ -36,6 +36,8 @@ JPEG_ERROR_INVALID_METHOD = -4
 JPEG_ERROR_INVALID_COLORSPACE = -5
 JPEG_ERROR_INVALID_FRAME = -6
 JPEG_ERROR_BUFFER_TOO_SMALL = -7
+JPEG_ERROR_INVALID_SUBSAMPLING = -8
+JPEG_ERROR_INVALID_QUALITY = -9
 
 JPEG_DCT_LOEFFLER = 0
 JPEG_DCT_MATRIX = 1
@@ -54,6 +56,7 @@ JPEG_SUBSAMP_420 = 2
 JPEG_FRAME_HEADER_SIZE = 6
 JPEG_FLAG_SKIP_QUANTIZATION = (1 << 0)
 JPEG_FLAG_KEEP_COEFFS = (1 << 1)
+JPEG_FLAG_LEGACY_DECODE = (1 << 2)
 
 DCT_METHOD_MAP = {
     "loeffler":    JPEG_DCT_LOEFFLER,
@@ -145,7 +148,7 @@ class LibImage:
         if not lib_path.exists():
             raise FileNotFoundError(
                 f"libimage.so not found at {lib_path}. "
-                f"Build it with:  cd libimage && make shared"
+                f"Build it with: make shared"
             )
 
         self._lib = ctypes.CDLL(str(lib_path))
@@ -499,8 +502,6 @@ class LibImage:
         consumed = self._lib.jpeg_frame_decode(buf, len(data), comp_ptr)
         if consumed < 0:
             self._lib.jpeg_free_compressed(comp_ptr)
-            if consumed == -2:
-                raise ValueError("Frame CRC mismatch")
             raise ValueError("jpeg_frame_decode failed")
 
         comp = comp_ptr.contents

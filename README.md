@@ -79,6 +79,9 @@ always means the complete default.
 cc -Iinclude app.c bin/libimage.a -lm -o app && ./app
 ```
 
+[`example`](example/README.md) has a short program for each feature, from pixel
+formats to video over LoRa; `make run-examples` runs them all.
+
 To try every transform on your own 24-bit BMP files:
 
 ```bash
@@ -452,7 +455,7 @@ src/core/config.h, Kconfig   Parts that a build can leave out
 tests/                       Conformance, .jpg, format, option, frame, LoRa, and Python tests; fuzzing
 test_apps/esp32_bench/       Time, memory, and energy on an ESP32
 python/                      ctypes bindings
-example/                     Usage example and BMP comparison tool
+example/                     One short program for each feature, and a BMP comparison tool
 ```
 
 ### References
@@ -519,6 +522,9 @@ zero, e zero sempre significa o padrão completo. Para compilá-lo:
 ```bash
 cc -Iinclude app.c bin/libimage.a -lm -o app && ./app
 ```
+
+A pasta [`example`](example/README.md#português) tem um programa curto para cada
+funcionalidade, dos formatos de pixel ao vídeo por LoRa; `make run-examples` roda todos.
 
 Para testar todas as transformadas em seus próprios BMPs de 24 bits:
 

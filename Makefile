@@ -60,12 +60,20 @@ dll: $(LIB_SRCS) $(HEADERS)
 	@mkdir -p $(BIN_DIR)
 	$(MINGW) $(CPPFLAGS) $(CFLAGS) -DLIMG_BUILD_DLL -shared -static-libgcc -o $(BIN_DIR)/libimage.dll $(LIB_SRCS) -lm
 
-examples: $(BIN_DIR)/example $(BIN_DIR)/process_images
+# One program for each file: example/jpeg/to_file.c becomes bin/examples/jpeg/to_file.
+EXAMPLES = $(patsubst example/%.c,$(BIN_DIR)/examples/%,$(wildcard $(addsuffix /*.c,$(addprefix example/,jpeg input codec frame lora))))
 
-$(BIN_DIR)/example: example/example.c $(LIBRARY)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+examples: $(EXAMPLES) $(BIN_DIR)/process_images
 
-$(BIN_DIR)/process_images: $(addprefix example/,process_images.c bmp.c metrics.c) $(wildcard example/*.h) $(LIBRARY)
+# They write their files in bin/examples.
+run-examples: $(EXAMPLES)
+	@set -e; cd $(BIN_DIR)/examples; for name in $(EXAMPLES:$(BIN_DIR)/examples/%=%); do echo "== $$name"; ./$$name; done
+
+$(BIN_DIR)/examples/%: example/%.c example/common/picture.c example/common/picture.h $(LIBRARY)
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< example/common/picture.c $(LIBRARY) -lm -o $@
+
+$(BIN_DIR)/process_images: $(wildcard example/process_images/*.c example/process_images/*.h) $(LIBRARY)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) $(LIBRARY) -lm -o $@
 
 test: $(SUITE_BINS) $(ESP_BIN) $(RED_BIN) $(REF_BIN)
@@ -139,4 +147,4 @@ $(ESP_BIN): $(ESP_SRC) $(LIB_SRCS) $(HEADERS) $(wildcard tests/esp_stub/*.h test
 clean:
 	rm -rf $(BUILD_DIR) $(BIN_DIR)
 
-.PHONY: all dll clean test check check-symbols check-reduced check-interop fuzz fuzz-clang esp32-reference shared examples
+.PHONY: all dll clean test check check-symbols check-reduced check-interop fuzz fuzz-clang esp32-reference shared examples run-examples

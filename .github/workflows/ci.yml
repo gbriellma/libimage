@@ -72,6 +72,21 @@ jobs:
       - run: make shared
       - run: python tests/test_python.py
 
+  lora-camera:
+    name: LoRa camera (firmware and Windows library)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install platformio
+      - run: pio run
+        working-directory: example/lora_camera/firmware
+      - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - run: make dll
+
   esp-idf:
     name: ESP-IDF (${{ matrix.target }}, ${{ matrix.build }})
     runs-on: ubuntu-latest

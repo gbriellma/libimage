@@ -66,9 +66,14 @@ class _Codec:
     def __exit__(self, *_):
         self.close()
 
+    def _open(self):
+        if not self._handle:
+            raise ValueError("the codec is closed")
+        return self._handle
+
     def picture(self) -> bytes:
         """The last frame as the decoder shows it."""
-        return ctypes.string_at(self._lib.lora_picture(self._handle), self.size)
+        return ctypes.string_at(self._lib.lora_picture(self._open()), self.size)
 
 
 class Encoder(_Codec):
@@ -86,7 +91,7 @@ class Encoder(_Codec):
         if len(pixels) != self.size:
             raise ValueError(f"expected {self.size} bytes")
         n = self._lib.lora_encode_rate(
-            self._handle, self._rate, pixels, intra, self._target if queued is None else queued,
+            self._open(), self._rate, pixels, intra, self._target if queued is None else queued,
             self._out, FRAME_MAX, self.info,
         )
         if n < 0:
@@ -97,10 +102,10 @@ class Encoder(_Codec):
 class Decoder(_Codec):
     def decode(self, data: bytes) -> bytes | None:
         """The picture, or None if the data is damaged; then only an intra frame helps."""
-        if self._lib.lora_decode(self._handle, bytes(data), len(data), self.info) < 0:
+        if self._lib.lora_decode(self._open(), bytes(data), len(data), self.info) < 0:
             return None
         return self.picture()
 
     def lost(self) -> None:
         """A frame did not arrive: the next one must be intra."""
-        self._lib.lora_lost(self._handle)
+        self._lib.lora_lost(self._open())

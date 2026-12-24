@@ -111,6 +111,8 @@ class Lora(unittest.TestCase):
             self.assertIsNotNone(decoder.decode(encoder.encode(frame.tobytes(), intra=True)))
         with self.assertRaises(ValueError):
             Decoder(100, 64)
+        for call in (decoder.lost, decoder.picture, lambda: decoder.decode(data), lambda: encoder.encode(frame.tobytes())):
+            self.assertRaises(ValueError, call)
 
 
 if __name__ == "__main__":

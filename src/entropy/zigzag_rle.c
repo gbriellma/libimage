@@ -15,7 +15,7 @@
  * specific to this library: T.81 F.1.2 codes DC differences and Huffman symbols.
  */
 
-#include "internal.h"
+#include "core/internal.h"
 #include <string.h>
 
 #ifdef ESP_PLATFORM

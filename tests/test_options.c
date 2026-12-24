@@ -6,8 +6,8 @@
  */
 
 #include "libimage.h"
-#include "internal.h"
-#include "entropy.h"
+#include "core/internal.h"
+#include "entropy/entropy.h"
 
 #include <stdio.h>
 

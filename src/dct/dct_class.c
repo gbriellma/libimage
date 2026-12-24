@@ -18,7 +18,7 @@
  * common denominator is removed once, after both 1-D passes (see dct_int.h).
  */
 
-#include "dct_int.h"
+#include "dct/dct_int.h"
 
 static inline int32_t x2_i32(int32_t x) { return x + x; }
 static inline int32_t x4_i32(int32_t x)

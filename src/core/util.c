@@ -1,11 +1,11 @@
-/* codec_utils.c - Shared utility functions for the canonical int32 codec.
+/* util.c - Shared utility functions for the canonical int32 codec.
  *
  * Contains: limg_free_compressed, limg_free_image, limg_version,
  *           limg_error_string.
  */
 
 #include "libimage.h"
-#include "internal.h"
+#include "core/internal.h"
 #include <stdio.h>
 
 void limg_free_compressed(limg_compressed_t *compressed) {

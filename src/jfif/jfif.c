@@ -10,8 +10,8 @@
  */
 
 #include "libimage.h"
-#include "internal.h"
-#include "entropy.h"
+#include "core/internal.h"
+#include "entropy/entropy.h"
 
 #define JFIF_MAX_DIMENSION 65535
 

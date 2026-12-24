@@ -4,7 +4,7 @@
  */
 
 #include "libimage.h"
-#include "internal.h"
+#include "core/internal.h"
 
 #include <math.h>
 #include <stdint.h>

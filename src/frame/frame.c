@@ -15,8 +15,8 @@
  */
 
 #include "libimage.h"
-#include "internal.h"
-#include "entropy.h"
+#include "core/internal.h"
+#include "entropy/entropy.h"
 
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"

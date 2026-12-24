@@ -7,7 +7,7 @@
  */
 
 #include <stdint.h>
-#include "dct_int.h"
+#include "dct/dct_int.h"
 
 static inline int32_t x2_i32(int32_t x) { return x + x; }
 static inline int32_t x3_i32(int32_t x) { return x + x + x; }

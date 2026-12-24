@@ -4,7 +4,7 @@
 #define LIMG_ENTROPY_H
 
 #include "libimage.h"
-#include "internal.h"
+#include "core/internal.h"
 
 #define LIMGI_BUFFER_SIZE 512
 

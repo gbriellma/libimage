@@ -9,7 +9,7 @@
  */
 
 #include <math.h>
-#include "dct_float.h"
+#include "dct/dct_float.h"
 
 static const float CF[8][8] = {
     { 0.3535533906f,  0.3535533906f,  0.3535533906f,  0.3535533906f,  0.3535533906f,  0.3535533906f,  0.3535533906f,  0.3535533906f },

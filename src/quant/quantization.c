@@ -1,6 +1,6 @@
 /* quantization.c - JPEG quantization tables and functions */
 
-#include "internal.h"
+#include "core/internal.h"
 
 /* Standard JPEG luminance table (Q=50) */
 const int32_t limgi_Q50_LUMA[64] = {

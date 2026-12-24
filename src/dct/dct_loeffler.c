@@ -13,7 +13,7 @@
  */
 
 #include <math.h>
-#include "dct_float.h"
+#include "dct/dct_float.h"
 
 static const float C1F = 0.9807852804f;   /* cos(  pi/16) */
 static const float S1F = 0.1950903220f;   /* sin(  pi/16) */

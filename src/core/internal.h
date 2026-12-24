@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "libimage.h"
-#include "config.h"
+#include "core/config.h"
 
 /* Large buffers prefer PSRAM on ESP32 and fall back to internal RAM, so that
  * boards without PSRAM still work with images that fit. */

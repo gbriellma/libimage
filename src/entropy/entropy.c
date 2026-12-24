@@ -5,7 +5,7 @@
  * assignment) and Annex K.2 and K.3 (optimal and typical tables).
  */
 
-#include "entropy.h"
+#include "entropy/entropy.h"
 
 #define MAX_DC_SYMBOLS 12
 #define MAX_AC_SYMBOLS 162

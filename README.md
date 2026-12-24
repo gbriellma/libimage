@@ -164,7 +164,7 @@ header at all, for a receiver that knows every parameter.
 
 **Smaller firmware.** Transforms, decoding of old frames, table optimization, and
 time measurement can be left out of the build with `-DLIMG_ENABLE_RDCT=0` and
-similar switches, listed in [`src/config.h`](src/config.h), or in menuconfig
+similar switches, listed in [`src/core/config.h`](src/core/config.h), or in menuconfig
 under *Component config → libimage*. What is missing returns
 `LIMG_ERROR_UNSUPPORTED`. Keeping only the RDCT saves 3 KB of flash in the ESP32
 benchmark. Functions that you never call are already dropped by the linker.
@@ -387,8 +387,12 @@ this section applies to both formats unless noted.
 
 ```text
 include/libimage.h           Public API
-src/                         Codec, transforms, quantization, .jpg output, and frames
-src/config.h, Kconfig        Parts that a build can leave out
+src/core/                    Encoder, decoder, and options of the build
+src/pixels/                  Pixel formats, color conversion, and subsampling
+src/dct/                     One file per family of transforms
+src/quant/, src/entropy/     Quantization, RLE, and Huffman coding
+src/jfif/, src/frame/        .jpg output, frames, and COBS
+src/core/config.h, Kconfig   Parts that a build can leave out
 tests/                       Conformance, .jpg, format, option, frame, and Python tests; fuzzing
 test_apps/esp32_bench/       Time, memory, and energy on an ESP32
 python/libimage_wrapper.py   ctypes bindings
@@ -542,7 +546,7 @@ cabeçalho nenhum, para um receptor que conhece todos os parâmetros.
 **Firmware menor.** Transformadas, leitura de frames antigos, otimização de
 tabelas e medição de tempo podem ficar fora da compilação, com
 `-DLIMG_ENABLE_RDCT=0` e opções semelhantes, listadas em
-[`src/config.h`](src/config.h), ou pelo menuconfig, em *Component config →
+[`src/core/config.h`](src/core/config.h), ou pelo menuconfig, em *Component config →
 libimage*. O que falta retorna `LIMG_ERROR_UNSUPPORTED`. Manter só a RDCT poupa
 3 KB de flash no benchmark do ESP32. As funções que você nunca chama já são
 descartadas pelo linker.

@@ -386,7 +386,7 @@ this section applies to both formats unless noted.
 ### Project structure
 
 ```text
-include/libimage.h           Public API
+include/libimage.h           Public API: includes every header of include/libimage/
 src/core/                    Encoder, decoder, and options of the build
 src/pixels/                  Pixel formats, color conversion, and subsampling
 src/dct/                     One file per family of transforms

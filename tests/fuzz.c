@@ -9,7 +9,7 @@
  */
 
 #include "libimage.h"
-#include "internal.h"
+#include "core/internal.h"
 
 #include <stdio.h>
 #include <time.h>
@@ -22,7 +22,7 @@
         }                                                                \
     } while (0)
 
-enum { TARGET_FRAME, TARGET_MINIMAL, TARGET_PAYLOAD, TARGET_BYTES, TARGET_ENCODER, TARGETS };
+enum { TARGET_FRAME, TARGET_MINIMAL, TARGET_PAYLOAD, TARGET_BYTES, TARGET_ENCODER, TARGET_LORA, TARGET_LINK, TARGETS };
 
 /* A copy with nothing after it, so that ASan sees any read past the end. */
 static uint8_t *exact_copy(const uint8_t *data, size_t size)
@@ -171,6 +171,55 @@ static void fuzz_encoder(const uint8_t *data, size_t size)
     limg_free_compressed(comp);
 }
 
+/* Two frames, the first one intra, after a byte with the options and two with the size of the first. */
+static void fuzz_lora(const uint8_t *data, size_t size)
+{
+    static lora_codec_t *codecs[4];
+    if (size < 4) return;
+    lora_codec_t **codec = &codecs[data[0] & 3];
+    if (!*codec) {
+        lora_config_t config;
+        lora_default_config(&config);
+        if (data[0] & 1) config.tool[LORA_SPIN] = 4, config.tool[LORA_WIENER] = 1, config.tool[LORA_SIZES] = 7;
+        if (data[0] & 2) config.tool[LORA_AREA] = 1, config.tool[LORA_MORE] = 0, config.tool[LORA_PLANE] = 1, config.tool[LORA_TAPS] = 6;
+        *codec = lora_open(&config, 48, 32);
+        REQUIRE(*codec);
+    }
+    size_t first = (size_t)(data[1] << 8 | data[2]) % (size - 2);
+    uint8_t *a = exact_copy(data + 3, first), *b = exact_copy(data + 3 + first, size - 3 - first);
+    lora_lost(*codec);
+    lora_decode(*codec, a, (int)first, NULL);
+    lora_decode(*codec, b, (int)(size - 3 - first), NULL);
+    free(a);
+    free(b);
+}
+
+/* Packets, each after a byte with its size, for both ends of the link. */
+static void fuzz_link(const uint8_t *data, size_t size)
+{
+    lora_sender_t *sender = lora_sender_new();
+    lora_receiver_t *receiver = lora_receiver_new();
+    uint8_t packet[LORA_PACKET_MAX], reply[LORA_REPLY_SIZE], frame[LORA_FRAME_MAX];
+    uint32_t clock = 0;
+    int length;
+    REQUIRE(sender && receiver);
+    while (size > 1) {
+        size_t n = data[0] < size ? data[0] : size - 1;
+        uint8_t *copy = exact_copy(data + 1, n);
+        lora_sender_write(sender, data + 1, (int)n);
+        lora_action_t action = lora_sender_next(sender, clock += 30, packet, &length);
+        REQUIRE(length >= 0 && length <= LORA_PACKET_MAX);
+        if (action == LORA_ASK && !lora_sender_heard(sender, copy, (int)n)) lora_sender_silence(sender);
+        lora_receiver_packet(receiver, copy, (int)n, reply);
+        lora_receiver_frame(receiver, frame, sizeof(frame));
+        free(copy);
+        data += n + 1;
+        size -= n + 1;
+    }
+    lora_sender_free(sender);
+    lora_receiver_free(receiver);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
@@ -181,6 +230,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         case TARGET_MINIMAL: fuzz_known_context(copy, size - 1, 1); break;
         case TARGET_PAYLOAD: fuzz_known_context(copy, size - 1, 0); break;
         case TARGET_BYTES:   fuzz_bytes(copy, size - 1); break;
+        case TARGET_LORA:    fuzz_lora(copy, size - 1); break;
+        case TARGET_LINK:    fuzz_link(copy, size - 1); break;
         default:             fuzz_encoder(copy, size - 1); break;
     }
     free(copy);
@@ -207,6 +258,34 @@ static size_t make_input(int target, uint8_t *out, size_t capacity)
     int noise = next_random() % 3;
 
     out[0] = (uint8_t)target;
+    if (target == TARGET_LORA && noise) {       /* the default options are the ones of codec 0 */
+        static uint8_t gray[48 * 32];
+        lora_codec_t *codec = lora_open(NULL, 48, 32);
+        REQUIRE(codec);
+        out[1] = (uint8_t)next_random();
+        length = 4;
+        for (int k = 0; k < 2; k++) {
+            for (int i = 0; i < 48 * 32; i++) gray[i] = (uint8_t)(noise == 1 ? (i % 48 + k) * 5 : next_random());
+            int n = lora_encode(codec, gray, 0, (float)(10 + next_random() % 60), out + length, (int)(capacity - length), NULL);
+            REQUIRE(n > 0);
+            if (!k) { out[2] = (uint8_t)(n >> 8); out[3] = (uint8_t)n; }
+            length += (size_t)n;
+        }
+        lora_close(codec);
+        return length;
+    }
+    if (target == TARGET_LINK && noise) {       /* packets in the right order */
+        length = 1;
+        for (int i = 0; i < 20; i++) {
+            int n = 2 + (int)(next_random() % 100);
+            out[length] = (uint8_t)n;
+            for (int j = 1; j <= n; j++) out[length + (size_t)j] = (uint8_t)next_random();
+            out[length + 1] = noise == 1 ? 0x51 : 0x60;
+            out[length + 2] = (uint8_t)i;
+            length += (size_t)n + 1;
+        }
+        return length;
+    }
     if (target >= TARGET_BYTES) {
         length = 14 + next_random() % 600;
         for (size_t i = 1; i < length; i++) out[i] = (uint8_t)(noise ? next_random() : i / 3);

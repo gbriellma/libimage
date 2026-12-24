@@ -17,6 +17,7 @@ can swap the transform and measure its effect on quality, size, and time.
 - Standard `.jpg` output with any of its transforms, one strip of the image at a time.
 - Five transforms: two exact DCTs and three multiplier-free approximations.
 - Camera input as is: RGB888, RGB565, YUV 4:2:2, or grayscale, with padded rows if needed.
+- [Live video over LoRa](#live-video-over-lora): a codec for a few hundred bytes per frame, and a link that recovers lost packets.
 - Complete by default, with options to [leave out what you do not need](#leaving-parts-out).
 - No dependencies beyond the C standard library.
 - Python bindings through `ctypes`, and an ESP-IDF component.
@@ -77,6 +78,9 @@ always means the complete default.
 ```bash
 cc -Iinclude app.c bin/libimage.a -lm -o app && ./app
 ```
+
+[`example`](example/README.md) has a short program for each feature, from pixel
+formats to video over LoRa; `make run-examples` runs them all.
 
 To try every transform on your own 24-bit BMP files:
 
@@ -164,7 +168,7 @@ header at all, for a receiver that knows every parameter.
 
 **Smaller firmware.** Transforms, decoding of old frames, table optimization, and
 time measurement can be left out of the build with `-DLIMG_ENABLE_RDCT=0` and
-similar switches, listed in [`src/config.h`](src/config.h), or in menuconfig
+similar switches, listed in [`src/core/config.h`](src/core/config.h), or in menuconfig
 under *Component config → libimage*. What is missing returns
 `LIMG_ERROR_UNSUPPORTED`. Keeping only the RDCT saves 3 KB of flash in the ESP32
 benchmark. Functions that you never call are already dropped by the linker.
@@ -277,6 +281,55 @@ without parameters or checksum. Its receiver must know dimensions, transform,
 written by libimage 2.0.0 also decode, but pixels can differ slightly because
 2.1.0 no longer rounds between the two inverse passes.
 
+### Live video over LoRa
+
+The `lora` module sends gray video through a radio that carries some 20 to 50 kbit/s.
+It is not JPEG: it predicts each frame from the ones before, and only one frame in
+many is complete. Between two ESP32-S3 boards it carried 128x128 at 10 frames per
+second, with a mean of 40.5 dB at SF5 and 35.2 dB at SF7. The
+[README of the module](src/lora/README.md) has the results.
+
+```c
+#include "libimage/lora.h"
+
+/* sending board */
+lora_codec_t *encoder = lora_open(NULL, 128, 128);
+lora_sender_t *sender = lora_sender_new();
+lora_rate_t rate;
+lora_rate_start(&rate, 650, 650, 26);           /* bytes per frame, bytes waiting, least dB */
+
+int n = lora_encode_rate(encoder, &rate, pixels, 0, lora_sender_queued(sender), out, sizeof(out), NULL);
+lora_sender_write(sender, out, n);              /* 0: no room now, try again */
+
+switch (lora_sender_next(sender, milliseconds, packet, &size)) {
+    case LORA_SEND: /* send the packet */ break;
+    case LORA_ASK:  /* send it, listen, then lora_sender_heard() or lora_sender_silence() */ break;
+    default: break;
+}
+
+/* receiving board, for each packet */
+int reply_size = lora_receiver_packet(receiver, packet, size, reply);      /* send it, if not 0 */
+while ((n = lora_receiver_frame(receiver, frame, sizeof(frame))) > 0)
+    if (lora_decode(decoder, frame, n, NULL) >= 0) show(lora_picture(decoder));
+```
+
+The module does not touch radios, clocks, or threads, so it works with any driver
+and can be tested without one. [`include/libimage/lora.h`](include/libimage/lora.h)
+describes every function. The radio driver, the camera, and the display are up to
+your application.
+
+| Part | Technique |
+|---|---|
+| Prediction | Motion in quarters of a pixel, one or four vectors, two references and their mean |
+| Transform | 4x4 (that of H.264) or 8x8 DCT, chosen for each macroblock; 16x16 is optional |
+| Coding | Adaptive binary range coder that mixes two estimates |
+| Rate | One step per frame, from the bytes waiting for the radio, with a floor of quality |
+| Link | Selective repeat, 16 packets per question, 2 bytes of header |
+
+Both sides must use the same version and options, and be built with
+`-ffp-contract=off` and without `-ffast-math`, as every build file here does. The
+encoder needs about 95 KB of internal RAM for 128x128. The link has no encryption.
+
 ### Python
 
 Python 3.10+ and NumPy are required. Run from the repository root after `make shared`:
@@ -303,6 +356,9 @@ Transform names are `loeffler`, `matrix`, `rdct`, `silveira_j3`, `silveira_j7`,
 and `identity`. `encode_jpeg` and `encode_frame` take the options of the C API as
 keywords, such as `coefficients`, `tables`, and `omit_app0`.
 
+`libimage.lora`, inside `python/`, has the `Encoder` and the `Decoder` of the live
+video. It takes and returns bytes, and does not need NumPy.
+
 ### ESP-IDF
 
 Clone the repository into `components/libimage` and declare the dependency in
@@ -311,6 +367,8 @@ the component that uses it:
 ```cmake
 idf_component_register(SRCS "main.c" REQUIRES libimage)
 ```
+
+For PlatformIO, with Arduino or ESP-IDF, add the repository to `lib_deps`.
 
 On ESP targets, large buffers are allocated in PSRAM, or in internal RAM on
 boards without it. `dct_kernel_us` and `idct_kernel_us` report the time that
@@ -386,13 +444,18 @@ this section applies to both formats unless noted.
 ### Project structure
 
 ```text
-include/libimage.h           Public API
-src/                         Codec, transforms, quantization, .jpg output, and frames
-src/config.h, Kconfig        Parts that a build can leave out
-tests/                       Conformance, .jpg, format, option, frame, and Python tests; fuzzing
+include/libimage.h           Public API: includes every header of include/libimage/
+src/core/                    Encoder, decoder, and options of the build
+src/pixels/                  Pixel formats, color conversion, and subsampling
+src/dct/                     One file per family of transforms
+src/quant/, src/entropy/     Quantization, RLE, and Huffman coding
+src/jfif/, src/frame/        .jpg output, frames, and COBS
+src/lora/                    Live video over LoRa: codec and link
+src/core/config.h, Kconfig   Parts that a build can leave out
+tests/                       Conformance, .jpg, format, option, frame, LoRa, and Python tests; fuzzing
 test_apps/esp32_bench/       Time, memory, and energy on an ESP32
-python/libimage_wrapper.py   ctypes bindings
-example/                     Usage example and BMP comparison tool
+python/                      ctypes bindings
+example/                     One short program for each feature, and a BMP comparison tool
 ```
 
 ### References
@@ -431,6 +494,7 @@ basta trocar a transformada para medir o efeito em qualidade, tamanho e tempo.
 - Saída em `.jpg` padrão com qualquer uma das transformadas, uma faixa da imagem por vez.
 - Cinco transformadas: duas DCTs exatas e três aproximações sem multiplicadores.
 - Entrada direta da câmera: RGB888, RGB565, YUV 4:2:2 ou tons de cinza, com linhas espaçadas se preciso.
+- [Vídeo ao vivo por LoRa](#vídeo-ao-vivo-por-lora): um codec para algumas centenas de bytes por quadro e um enlace que recupera pacotes perdidos.
 - Completa por padrão, com opções para [retirar o que você não precisa](#retirar-partes).
 - Nenhuma dependência além da biblioteca padrão do C.
 - Interface Python via `ctypes` e componente ESP-IDF.
@@ -458,6 +522,9 @@ zero, e zero sempre significa o padrão completo. Para compilá-lo:
 ```bash
 cc -Iinclude app.c bin/libimage.a -lm -o app && ./app
 ```
+
+A pasta [`example`](example/README.md#português) tem um programa curto para cada
+funcionalidade, dos formatos de pixel ao vídeo por LoRa; `make run-examples` roda todos.
 
 Para testar todas as transformadas em seus próprios BMPs de 24 bits:
 
@@ -542,7 +609,7 @@ cabeçalho nenhum, para um receptor que conhece todos os parâmetros.
 **Firmware menor.** Transformadas, leitura de frames antigos, otimização de
 tabelas e medição de tempo podem ficar fora da compilação, com
 `-DLIMG_ENABLE_RDCT=0` e opções semelhantes, listadas em
-[`src/config.h`](src/config.h), ou pelo menuconfig, em *Component config →
+[`src/core/config.h`](src/core/config.h), ou pelo menuconfig, em *Component config →
 libimage*. O que falta retorna `LIMG_ERROR_UNSUPPORTED`. Manter só a RDCT poupa
 3 KB de flash no benchmark do ESP32. As funções que você nunca chama já são
 descartadas pelo linker.
@@ -617,6 +684,25 @@ receptor precisa conhecer tudo antes. `limg_frame_minimal_decode` lê as versõe
 versões 1 e 2 mantêm o arredondamento original. Frames da versão 3 gravados pela
 libimage 2.0.0 também são aceitos, mas os pixels podem mudar ligeiramente, porque
 a 2.1.0 não arredonda mais entre as duas passadas da inversa.
+
+### Vídeo ao vivo por LoRa
+
+O módulo `lora` transmite vídeo em tons de cinza por um rádio que leva de 20 a
+50 kbit/s. Não é JPEG: cada quadro é previsto a partir dos anteriores, e só um em
+muitos vai completo. Entre duas placas ESP32-S3, levou 128x128 a 10 quadros por
+segundo, com média de 40,5 dB em SF5 e 35,2 dB em SF7. O
+[README do módulo](src/lora/README.md#português) traz os resultados.
+
+O módulo não mexe em rádio, relógio nem threads: ele diz o que enviar e recebe o que
+foi ouvido, então serve para qualquer driver e pode ser testado sem rádio. Há um
+[exemplo e uma tabela das técnicas](#live-video-over-lora) na seção em inglês, e
+[`include/libimage/lora.h`](include/libimage/lora.h) descreve cada função. O driver do
+rádio, a câmera e a tela ficam por conta da sua aplicação.
+
+Os dois lados precisam da mesma versão e das mesmas opções, compiladas com
+`-ffp-contract=off` e sem `-ffast-math`, como fazem os arquivos de compilação deste
+repositório. O encoder usa cerca de 95 KB de RAM interna para 128x128. O enlace não
+tem criptografia.
 
 ### Python e ESP-IDF
 

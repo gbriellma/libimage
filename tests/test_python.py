@@ -95,6 +95,26 @@ class WrapperTest(unittest.TestCase):
             LIB.encode_jpeg(RGB.astype(float))
 
 
+class Lora(unittest.TestCase):
+    def test_encoder_and_decoder_follow_each_other(self):
+        from libimage.lora import Decoder, Encoder
+
+        y, x = np.mgrid[0:64, 0:96]
+        with Encoder(96, 64, budget=300) as encoder, Decoder(96, 64) as decoder:
+            for k in range(12):
+                frame = (128 + 60 * np.sin((x + k) / 9) + 40 * np.cos(y / 7)).astype(np.uint8)
+                data = encoder.encode(frame.tobytes())
+                self.assertEqual(decoder.decode(data), encoder.picture())
+                self.assertGreaterEqual(encoder.info.psnr, 26)
+            decoder.lost()
+            self.assertIsNone(decoder.decode(encoder.encode(frame.tobytes())))
+            self.assertIsNotNone(decoder.decode(encoder.encode(frame.tobytes(), intra=True)))
+        with self.assertRaises(ValueError):
+            Decoder(100, 64)
+        for call in (decoder.lost, decoder.picture, lambda: decoder.decode(data), lambda: encoder.encode(frame.tobytes())):
+            self.assertRaises(ValueError, call)
+
+
 if __name__ == "__main__":
     print("libimage", LIB.version())
     unittest.main()

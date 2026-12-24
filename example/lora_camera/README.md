@@ -21,8 +21,8 @@ camera -> far computer -> USB -> board ~~ LoRa ~~> board -> USB -> this computer
 | Bytes per frame | 483 | 230 |
 | PSNR of a synthetic scene | 45 dB | 37 dB |
 
-Real cameras are noisier and give less: 33 dB in a room, with SF5. The radio uses
-500 kHz at 920 MHz with -9 dBm. **Check the frequency, the bandwidth, and the
+With a real camera and SF5, it was from 33 dB, with noise and movement, to 45 dB in
+a still room. The radio uses 500 kHz at 920 MHz with -9 dBm. **Check the frequency, the bandwidth, and the
 power that your country allows** before you change them or go outdoors; they are in
 [`transmission.py`](host/transmission.py).
 
@@ -72,8 +72,8 @@ its frames go by the network to the far one and come back by LoRa.
 Uma câmera vista em uma página do navegador, com o vídeo passando pelo rádio
 entre duas placas Heltec WiFi LoRa 32 V3 (ESP32-S3 e SX1262): 128x128, em tons de
 cinza, cerca de 10 quadros por segundo. A [tabela acima](#english) traz as
-medidas, com as placas no mesmo lugar. Câmeras reais têm mais ruído e dão menos:
-33 dB em uma sala, com SF5.
+medidas, com as placas no mesmo lugar. Com uma câmera real e SF5, foi de 33 dB, com
+ruído e movimento, a 45 dB em um quarto parado.
 
 O rádio usa 500 kHz em 920 MHz com -9 dBm. **Confira a frequência, a largura de
 banda e a potência permitidas no seu país** antes de mudar esses valores ou de usar

@@ -12,7 +12,7 @@ enum {
     HEAD = 2, BODY = LORA_PACKET_MAX - HEAD,
     WINDOW = 16, ASK_EVERY = 16,        /* the map of a reply has 24 bits */
     SLOTS = 2 * WINDOW, RING = 16384, JOINED = 8192,
-    PATIENCE = 60, PARTIAL_MS = 40,
+    PATIENCE = 60, PARTIAL_MS = 40, QUIET_MS = 250,
     DATA = 0x50, ASKS = 1, NEWS = 0x60
 };
 
@@ -42,6 +42,7 @@ struct lora_sender {
     uint8_t base, next;                 /* oldest packet not confirmed, and the number of the next one */
     int since;                          /* packets since the last question */
     int waiting; uint32_t waiting_from; /* a packet that is not full */
+    int quiet; uint32_t quiet_from;     /* nothing to send, but not everything is confirmed */
     int listening, question, broken;    /* question: ask again, without data */
     uint32_t missing; int cursor;       /* packets to send again, from the oldest */
     int silent, fewest;                 /* questions without progress */
@@ -84,7 +85,7 @@ void lora_sender_stats(const lora_sender_t *s, lora_sender_stats_t *stats) { *st
 
 static lora_action_t ask(lora_sender_t *s)
 {
-    s->listening = 1; s->question = 0; s->since = 0;
+    s->listening = 1; s->question = 0; s->since = 0; s->quiet = 0;
     s->stats.packets++; s->stats.asks++;
     return LORA_ASK;
 }
@@ -122,7 +123,7 @@ lora_action_t lora_sender_next(lora_sender_t *s, uint32_t now, uint8_t packet[LO
             int n = ready < BODY ? ready : BODY;
             for (int i = 0; i < n; i++) p->data[HEAD + i] = s->ring[(out + (uint32_t)i) % RING];
             atomic_store_explicit(&s->out, out + (uint32_t)n, memory_order_release);
-            s->waiting = 0; s->since++; unsure++;
+            s->waiting = 0; s->quiet = 0; s->since++; unsure++;
             int asks = s->since >= ASK_EVERY || unsure == WINDOW || (ended && ready == n);
             p->data[0] = (uint8_t)(DATA | (asks ? ASKS : 0));
             p->data[1] = s->next++;
@@ -134,7 +135,9 @@ lora_action_t lora_sender_next(lora_sender_t *s, uint32_t now, uint8_t packet[LO
             return LORA_SEND;
         }
     }
-    if (s->question || (unsure && ((ended && !ready) || unsure == WINDOW))) {
+    if (unsure && !ready && !s->quiet) { s->quiet = 1; s->quiet_from = now; }
+    int paused = unsure && !ready && now - s->quiet_from > QUIET_MS;
+    if (s->question || paused || (unsure && ((ended && !ready) || unsure == WINDOW))) {
         packet[0] = DATA | ASKS;
         packet[1] = s->next;
         *size = HEAD;

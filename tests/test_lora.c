@@ -252,6 +252,23 @@ static void test_link(void)
     CHECK(lora_sender_heard(s, reply, sizeof(reply)) == 0, "an answer without a question is ignored");
     lora_sender_finish(s);
     CHECK(lora_sender_next(s, 5042, packet, &size) == LORA_ASK && size == 2, "the end asks if everything arrived");
+    /* the only packet is lost, and then the video pauses */
+    lora_sender_t *live = lora_sender_new();
+    lora_receiver_t *far = lora_receiver_new();
+    if (!live || !far) abort();
+    int asked = 0, n = 0;
+    lora_sender_write(live, big, 20);
+    for (uint32_t t = 0; t < 400 && !n; t++) {
+        lora_action_t action = lora_sender_next(live, t, packet, &size);
+        if (action == LORA_ASK) {
+            asked = asked ? asked : (int)t;
+            if (!lora_sender_heard(live, reply, lora_receiver_packet(far, packet, size, reply))) break;
+        }
+        n = lora_receiver_frame(far, big, sizeof(big));
+    }
+    CHECK(n == 20 && asked > 250 && asked < 350, "a packet lost before a pause is recovered (asked after %d ms)", asked);
+    lora_sender_free(live);
+    lora_receiver_free(far);
     static const uint8_t strange[LORA_REPLY_SIZE] = {0x60, 7, 0, 0, 0}, other[LORA_REPLY_SIZE] = {0x61, 1, 0, 0, 0};
     CHECK(!lora_sender_heard(s, strange, 5) && !lora_sender_heard(s, other, 5) && !lora_sender_heard(s, strange, 4), "packets of others are ignored");
     int turns = 0;

@@ -149,8 +149,8 @@ LIMG_API void lora_get_contexts(const lora_codec_t *codec, uint16_t *contexts);
 /* ======================== Link ========================
  *
  * Frames become a sequence of bytes, cut into packets of up to 255 bytes with 2
- * of header. The sender asks, every 16 packets or when it has nothing else to
- * send, which ones came, and sends the others again. The radio must drop packets
+ * of header. The sender asks which ones came every 16 packets, at the end, or
+ * after 250 ms with nothing to send, and sends the others again. The radio must drop packets
  * with errors (hardware CRC). Data goes in one direction only.
  *
  *   data:  [0x50 | ask][number][bytes...]

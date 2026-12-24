@@ -54,6 +54,12 @@ $(SHARED_LIB): $(PIC_OBJS)
 
 shared: $(SHARED_LIB)
 
+# The shared library for Windows, made on Linux or on Windows with MinGW-w64.
+MINGW = x86_64-w64-mingw32-gcc
+dll: $(LIB_SRCS) $(HEADERS)
+	@mkdir -p $(BIN_DIR)
+	$(MINGW) $(CPPFLAGS) $(CFLAGS) -DLIMG_BUILD_DLL -shared -static-libgcc -o $(BIN_DIR)/libimage.dll $(LIB_SRCS) -lm
+
 examples: $(BIN_DIR)/example $(BIN_DIR)/process_images
 
 $(BIN_DIR)/example: example/example.c $(LIBRARY)
@@ -133,4 +139,4 @@ $(ESP_BIN): $(ESP_SRC) $(LIB_SRCS) $(HEADERS) $(wildcard tests/esp_stub/*.h test
 clean:
 	rm -rf $(BUILD_DIR) $(BIN_DIR)
 
-.PHONY: all clean test check check-symbols check-reduced check-interop fuzz fuzz-clang esp32-reference shared examples
+.PHONY: all dll clean test check check-symbols check-reduced check-interop fuzz fuzz-clang esp32-reference shared examples

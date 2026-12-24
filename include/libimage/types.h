@@ -10,7 +10,9 @@
 #include <stdint.h>
 
 /* Everything the shared library exports is marked with this. */
-#if defined(__GNUC__) && !defined(_WIN32)
+#if defined(_WIN32) && defined(LIMG_BUILD_DLL)
+#define LIMG_API __declspec(dllexport)
+#elif defined(__GNUC__) && !defined(_WIN32)
 #define LIMG_API __attribute__((visibility("default")))
 #else
 #define LIMG_API

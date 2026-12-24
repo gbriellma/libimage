@@ -57,8 +57,8 @@ examples: $(BIN_DIR)/example $(BIN_DIR)/process_images
 $(BIN_DIR)/example: example/example.c $(LIBRARY)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LIBRARY) -lm -o $@
 
-$(BIN_DIR)/process_images: example/process_images.c $(LIBRARY)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LIBRARY) -lm -o $@
+$(BIN_DIR)/process_images: $(addprefix example/,process_images.c bmp.c metrics.c) $(wildcard example/*.h) $(LIBRARY)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) $(LIBRARY) -lm -o $@
 
 test: $(SUITE_BINS) $(ESP_BIN) $(RED_BIN) $(REF_BIN)
 

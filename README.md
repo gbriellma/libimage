@@ -17,6 +17,7 @@ can swap the transform and measure its effect on quality, size, and time.
 - Standard `.jpg` output with any of its transforms, one strip of the image at a time.
 - Five transforms: two exact DCTs and three multiplier-free approximations.
 - Camera input as is: RGB888, RGB565, YUV 4:2:2, or grayscale, with padded rows if needed.
+- [Live video over LoRa](#live-video-over-lora): a codec for a few hundred bytes per frame, and a link that recovers lost packets.
 - Complete by default, with options to [leave out what you do not need](#leaving-parts-out).
 - No dependencies beyond the C standard library.
 - Python bindings through `ctypes`, and an ESP-IDF component.
@@ -277,6 +278,54 @@ without parameters or checksum. Its receiver must know dimensions, transform,
 written by libimage 2.0.0 also decode, but pixels can differ slightly because
 2.1.0 no longer rounds between the two inverse passes.
 
+### Live video over LoRa
+
+The `lora` module sends gray video through a radio that carries some 20 to 50 kbit/s.
+It is not JPEG: it predicts each frame from the ones before, and only one frame in
+many is complete. On an ESP32-S3 at 240 MHz it encodes 128x128 in 57 to 95 ms.
+
+```c
+#include "libimage/lora.h"
+
+/* sending board */
+lora_codec_t *encoder = lora_open(NULL, 128, 128);
+lora_sender_t *sender = lora_sender_new();
+lora_rate_t rate;
+lora_rate_start(&rate, 650, 650, 26);           /* bytes per frame, bytes waiting, least dB */
+
+int n = lora_encode_rate(encoder, &rate, pixels, 0, lora_sender_queued(sender), out, sizeof(out), NULL);
+lora_sender_write(sender, out, n);              /* 0: no room now, try again */
+
+switch (lora_sender_next(sender, milliseconds, packet, &size)) {
+    case LORA_SEND: /* send the packet */ break;
+    case LORA_ASK:  /* send it, listen, then lora_sender_heard() or lora_sender_silence() */ break;
+    default: break;
+}
+
+/* receiving board, for each packet */
+int reply_size = lora_receiver_packet(receiver, packet, size, reply);      /* send it, if not 0 */
+while ((n = lora_receiver_frame(receiver, frame, sizeof(frame))) > 0)
+    if (lora_decode(decoder, frame, n, NULL) >= 0) show(lora_picture(decoder));
+```
+
+The module does not touch radios, clocks, or threads, so it works with any driver
+and can be tested without one. [`include/libimage/lora.h`](include/libimage/lora.h)
+describes every function, and [`example/lora_camera`](example/lora_camera) is a
+complete system: firmware for two Heltec WiFi LoRa 32 V3 and a page that shows the
+camera.
+
+| Part | Technique |
+|---|---|
+| Prediction | Motion in quarters of a pixel, one or four vectors, two references and their mean |
+| Transform | 4x4 (H.264 integer), 8x8 and 16x16 DCT, chosen for each macroblock |
+| Coding | Adaptive binary range coder that mixes two estimates |
+| Rate | One step per frame, from the bytes waiting for the radio, with a floor of quality |
+| Link | Selective repeat, 16 packets per question, 2 bytes of header |
+
+Both sides must use the same version and options, and be built with
+`-ffp-contract=off` and without `-ffast-math`, as every build file here does. The
+encoder needs about 95 KB of internal RAM for 128x128. The link has no encryption.
+
 ### Python
 
 Python 3.10+ and NumPy are required. Run from the repository root after `make shared`:
@@ -303,6 +352,9 @@ Transform names are `loeffler`, `matrix`, `rdct`, `silveira_j3`, `silveira_j7`,
 and `identity`. `encode_jpeg` and `encode_frame` take the options of the C API as
 keywords, such as `coefficients`, `tables`, and `omit_app0`.
 
+`libimage.lora`, inside `python/`, has the `Encoder` and the `Decoder` of the live
+video. It takes and returns bytes, and does not need NumPy.
+
 ### ESP-IDF
 
 Clone the repository into `components/libimage` and declare the dependency in
@@ -311,6 +363,8 @@ the component that uses it:
 ```cmake
 idf_component_register(SRCS "main.c" REQUIRES libimage)
 ```
+
+For PlatformIO, with Arduino or ESP-IDF, add the repository to `lib_deps`.
 
 On ESP targets, large buffers are allocated in PSRAM, or in internal RAM on
 boards without it. `dct_kernel_us` and `idct_kernel_us` report the time that
@@ -392,11 +446,13 @@ src/pixels/                  Pixel formats, color conversion, and subsampling
 src/dct/                     One file per family of transforms
 src/quant/, src/entropy/     Quantization, RLE, and Huffman coding
 src/jfif/, src/frame/        .jpg output, frames, and COBS
+src/lora/                    Live video over LoRa: codec and link
 src/core/config.h, Kconfig   Parts that a build can leave out
-tests/                       Conformance, .jpg, format, option, frame, and Python tests; fuzzing
+tests/                       Conformance, .jpg, format, option, frame, LoRa, and Python tests; fuzzing
 test_apps/esp32_bench/       Time, memory, and energy on an ESP32
 python/                      ctypes bindings
 example/                     Usage example and BMP comparison tool
+example/lora_camera/         Live camera over LoRa: firmware, and page in the browser
 ```
 
 ### References
@@ -435,6 +491,7 @@ basta trocar a transformada para medir o efeito em qualidade, tamanho e tempo.
 - Saída em `.jpg` padrão com qualquer uma das transformadas, uma faixa da imagem por vez.
 - Cinco transformadas: duas DCTs exatas e três aproximações sem multiplicadores.
 - Entrada direta da câmera: RGB888, RGB565, YUV 4:2:2 ou tons de cinza, com linhas espaçadas se preciso.
+- [Vídeo ao vivo por LoRa](#vídeo-ao-vivo-por-lora): um codec para algumas centenas de bytes por quadro e um enlace que recupera pacotes perdidos.
 - Completa por padrão, com opções para [retirar o que você não precisa](#retirar-partes).
 - Nenhuma dependência além da biblioteca padrão do C.
 - Interface Python via `ctypes` e componente ESP-IDF.
@@ -621,6 +678,24 @@ receptor precisa conhecer tudo antes. `limg_frame_minimal_decode` lê as versõe
 versões 1 e 2 mantêm o arredondamento original. Frames da versão 3 gravados pela
 libimage 2.0.0 também são aceitos, mas os pixels podem mudar ligeiramente, porque
 a 2.1.0 não arredonda mais entre as duas passadas da inversa.
+
+### Vídeo ao vivo por LoRa
+
+O módulo `lora` transmite vídeo em tons de cinza por um rádio que leva de 20 a
+50 kbit/s. Não é JPEG: cada quadro é previsto a partir dos anteriores, e só um em
+muitos vai completo. Em um ESP32-S3 a 240 MHz, codifica 128x128 em 57 a 95 ms.
+
+O módulo não mexe em rádio, relógio nem threads: ele diz o que enviar e recebe o que
+foi ouvido, então serve para qualquer driver e pode ser testado sem rádio. Há um
+[exemplo e uma tabela das técnicas](#live-video-over-lora) na seção em inglês, e
+[`include/libimage/lora.h`](include/libimage/lora.h) descreve cada função.
+[`example/lora_camera`](example/lora_camera) é um sistema completo: o firmware de
+duas placas Heltec WiFi LoRa 32 V3 e uma página que mostra a câmera.
+
+Os dois lados precisam da mesma versão e das mesmas opções, compiladas com
+`-ffp-contract=off` e sem `-ffast-math`, como fazem os arquivos de compilação deste
+repositório. O encoder usa cerca de 95 KB de RAM interna para 128x128. O enlace não
+tem criptografia.
 
 ### Python e ESP-IDF
 

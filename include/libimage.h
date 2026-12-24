@@ -1,7 +1,7 @@
 /**
  * @file libimage.h
  * @brief Canonical JPEG-like codec API
- * @version 3.0.0
+ * @version 3.1.0
  *
  * Arithmetic regime:
  *  - public samples, coefficients, quantization, RLE and approximate DCTs use int32

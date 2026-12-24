@@ -23,7 +23,7 @@ extern "C" {
 #endif
 
 #define LIMG_VERSION_MAJOR 3
-#define LIMG_VERSION_MINOR 0
+#define LIMG_VERSION_MINOR 1
 #define LIMG_VERSION_PATCH 0
 
 /* ======================== Error codes ======================== */

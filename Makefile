@@ -1,6 +1,6 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -O2 -Iinclude -std=c11
-CPPFLAGS = -Iinclude -Isrc $(EXACT)
+override CPPFLAGS += -Iinclude -Isrc $(EXACT)
 # The LoRa encoder and decoder must compute the same floats on every machine.
 EXACT    = -ffp-contract=off
 

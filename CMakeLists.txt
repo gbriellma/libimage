@@ -21,6 +21,8 @@ set(LIBIMAGE_SRCS
     "src/jfif/jfif.c"
     "src/lora/codec.c"
     "src/lora/encoder.c"
+    "src/lora/feed.c"
+    "src/lora/link.c"
     "src/lora/loop_filter.c"
     "src/lora/predict.c"
     "src/lora/preset.c"

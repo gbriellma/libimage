@@ -282,7 +282,9 @@ written by libimage 2.0.0 also decode, but pixels can differ slightly because
 
 The `lora` module sends gray video through a radio that carries some 20 to 50 kbit/s.
 It is not JPEG: it predicts each frame from the ones before, and only one frame in
-many is complete. On an ESP32-S3 at 240 MHz it encodes 128x128 in 57 to 95 ms.
+many is complete. Between two ESP32-S3 boards it carried 128x128 at 10 frames per
+second, with a mean of 40.5 dB at SF5 and 35.2 dB at SF7. The
+[README of the module](src/lora/README.md) has the results.
 
 ```c
 #include "libimage/lora.h"
@@ -316,7 +318,7 @@ your application.
 | Part | Technique |
 |---|---|
 | Prediction | Motion in quarters of a pixel, one or four vectors, two references and their mean |
-| Transform | 4x4 (H.264 integer), 8x8 and 16x16 DCT, chosen for each macroblock |
+| Transform | 4x4 (that of H.264) or 8x8 DCT, chosen for each macroblock; 16x16 is optional |
 | Coding | Adaptive binary range coder that mixes two estimates |
 | Rate | One step per frame, from the bytes waiting for the radio, with a floor of quality |
 | Link | Selective repeat, 16 packets per question, 2 bytes of header |
@@ -681,7 +683,9 @@ a 2.1.0 não arredonda mais entre as duas passadas da inversa.
 
 O módulo `lora` transmite vídeo em tons de cinza por um rádio que leva de 20 a
 50 kbit/s. Não é JPEG: cada quadro é previsto a partir dos anteriores, e só um em
-muitos vai completo. Em um ESP32-S3 a 240 MHz, codifica 128x128 em 57 a 95 ms.
+muitos vai completo. Entre duas placas ESP32-S3, levou 128x128 a 10 quadros por
+segundo, com média de 40,5 dB em SF5 e 35,2 dB em SF7. O
+[README do módulo](src/lora/README.md#português) traz os resultados.
 
 O módulo não mexe em rádio, relógio nem threads: ele diz o que enviar e recebe o que
 foi ouvido, então serve para qualquer driver e pode ser testado sem rádio. Há um

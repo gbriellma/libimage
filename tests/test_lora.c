@@ -1,6 +1,6 @@
 /**
  * @file test_lora.c
- * @brief LoRa video: the codec, the link over a channel that loses packets, and the camera frames.
+ * @brief LoRa video: the codec, and the link over a channel that loses packets.
  */
 
 #include "libimage/lora.h"
@@ -274,63 +274,12 @@ static void test_link(void)
     lora_receiver_free(r);
 }
 
-/* ========== Camera frames ========== */
-
-static int g_bits;
-static void put_bits(uint8_t *out, int value, int n)
-{
-    for (int i = n - 1; i >= 0; i--, g_bits++)
-        if (value >> i & 1) out[g_bits / 8] |= (uint8_t)(0x80 >> g_bits % 8);
-}
-
-static int feed_encode(const uint8_t *px, int w, int h, int error, int k, uint8_t *out)
-{
-    int step = 2 * error + 1;
-#define AT(x, y) ((px[(y) * w + (x)] + error) / step)
-    out[0] = (uint8_t)error;
-    g_bits = 8;
-    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-        int left = x ? AT(x - 1, y) : y ? AT(0, y - 1) : 0, up = y ? AT(x, y - 1) : left, corner = x && y ? AT(x - 1, y - 1) : up;
-        int low = left < up ? left : up, high = left < up ? up : left;
-        int d = AT(x, y) - (corner >= high ? low : corner <= low ? high : left + up - corner), z = d < 0 ? -2 * d - 1 : 2 * d;
-        if (x % 16 == 0) put_bits(out, k, 3);
-        for (int i = z >> k; i > 0; i--) put_bits(out, 0, 1);
-        put_bits(out, 1, 1);
-        put_bits(out, z & ((1 << k) - 1), k);
-    }
-#undef AT
-    return (g_bits + 7) / 8;
-}
-
-static void test_feed(void)
-{
-    static uint8_t px[64 * 48], back[64 * 48], out[64 * 48 * 70];
-    int right = 0, total = 0, cut = 0;
-    for (int error = 0; error < 64; error = error * 2 + 1) for (int k = 0; k < 8; k++, total++) {
-        int worst = 0;
-        for (int i = 0; i < 64 * 48; i++) px[i] = (uint8_t)(total % 3 ? next_random() : (uint32_t)(i % 64 * 4));
-        memset(out, 0, sizeof(out));
-        int n = feed_encode(px, 64, 48, error, k, out);
-        uint8_t *exact = malloc((size_t)n);
-        if (!exact) abort();
-        memcpy(exact, out, (size_t)n);
-        if (lora_feed_decode(exact, n, back, 64, 48)) worst = 999;
-        for (int i = 0; i < 64 * 48; i++) worst = abs(px[i] - back[i]) > worst ? abs(px[i] - back[i]) : worst;
-        right += worst <= error;
-        cut += lora_feed_decode(exact, n / 2, back, 64, 48) == -1;
-        free(exact);
-    }
-    CHECK(right == total, "camera frames keep the error that they promise (%d of %d)", right, total);
-    CHECK(cut == total, "and are refused if they were cut short");
-}
-
 int main(void)
 {
     make_world();
     test_codec();
     test_options();
     test_link();
-    test_feed();
     printf(g_failures ? "\n%d checks failed\n" : "\nAll checks passed\n", g_failures);
     return g_failures != 0;
 }

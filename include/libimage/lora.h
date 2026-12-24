@@ -7,7 +7,6 @@
  *   receiver: your radio -> lora_receiver_t -> lora_decode() -> pixels
  *
  * Nothing here touches a radio, a clock or a thread: the application does.
- * example/lora_camera is a complete system with two ESP32-S3 boards.
  *
  * Encoder and decoder follow each other in single precision. Both must come
  * from the same version of the library, with the same options, built with
@@ -206,15 +205,6 @@ LIMG_API int lora_receiver_packet(lora_receiver_t *receiver, const uint8_t *pack
 /* Copies the next whole frame and returns its size, 0 if there is none yet, or
  * -1 if the sequence is damaged or the frame does not fit. */
 LIMG_API int lora_receiver_frame(lora_receiver_t *receiver, uint8_t *frame, int capacity);
-
-/* ======================== Camera frames through a serial port ========================
- *
- * For a board that gets its frames from a computer. First byte: the largest
- * error e of a pixel, 0 to 63. Pixels become (x + e) / (2e + 1) and are
- * predicted from left, up and up-left, as in JPEG-LS. Then, for every 16 pixels
- * of a row, 3 bits with k and 16 Rice codes. The encoder is in
- * example/lora_camera/host/feed.py. Returns 0, or -1 if the data is damaged. */
-LIMG_API int lora_feed_decode(const uint8_t *in, int size, uint8_t *pixels, int width, int height);
 
 #ifdef __cplusplus
 }

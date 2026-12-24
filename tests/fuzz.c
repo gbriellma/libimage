@@ -22,7 +22,7 @@
         }                                                                \
     } while (0)
 
-enum { TARGET_FRAME, TARGET_MINIMAL, TARGET_PAYLOAD, TARGET_BYTES, TARGET_ENCODER, TARGET_LORA, TARGET_LINK, TARGET_FEED, TARGETS };
+enum { TARGET_FRAME, TARGET_MINIMAL, TARGET_PAYLOAD, TARGET_BYTES, TARGET_ENCODER, TARGET_LORA, TARGET_LINK, TARGETS };
 
 /* A copy with nothing after it, so that ASan sees any read past the end. */
 static uint8_t *exact_copy(const uint8_t *data, size_t size)
@@ -220,17 +220,6 @@ static void fuzz_link(const uint8_t *data, size_t size)
     lora_receiver_free(receiver);
 }
 
-static void fuzz_feed(const uint8_t *data, size_t size)
-{
-    if (size < 2) return;
-    int w = 1 + data[0] % 48, h = 1 + data[1] % 48;
-    uint8_t *in = exact_copy(data + 2, size - 2), *pixels = malloc((size_t)(w * h));
-    REQUIRE(pixels);
-    lora_feed_decode(in, (int)size - 2, pixels, w, h);
-    free(in);
-    free(pixels);
-}
-
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
@@ -243,7 +232,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         case TARGET_BYTES:   fuzz_bytes(copy, size - 1); break;
         case TARGET_LORA:    fuzz_lora(copy, size - 1); break;
         case TARGET_LINK:    fuzz_link(copy, size - 1); break;
-        case TARGET_FEED:    fuzz_feed(copy, size - 1); break;
         default:             fuzz_encoder(copy, size - 1); break;
     }
     free(copy);

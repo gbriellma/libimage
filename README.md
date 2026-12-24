@@ -310,9 +310,8 @@ while ((n = lora_receiver_frame(receiver, frame, sizeof(frame))) > 0)
 
 The module does not touch radios, clocks, or threads, so it works with any driver
 and can be tested without one. [`include/libimage/lora.h`](include/libimage/lora.h)
-describes every function, and [`example/lora_camera`](example/lora_camera) is a
-complete system: firmware for two Heltec WiFi LoRa 32 V3 and a page that shows the
-camera.
+describes every function. The radio driver, the camera, and the display are up to
+your application.
 
 | Part | Technique |
 |---|---|
@@ -452,7 +451,6 @@ tests/                       Conformance, .jpg, format, option, frame, LoRa, and
 test_apps/esp32_bench/       Time, memory, and energy on an ESP32
 python/                      ctypes bindings
 example/                     Usage example and BMP comparison tool
-example/lora_camera/         Live camera over LoRa: firmware, and page in the browser
 ```
 
 ### References
@@ -688,9 +686,8 @@ muitos vai completo. Em um ESP32-S3 a 240 MHz, codifica 128x128 em 57 a 95 ms.
 O módulo não mexe em rádio, relógio nem threads: ele diz o que enviar e recebe o que
 foi ouvido, então serve para qualquer driver e pode ser testado sem rádio. Há um
 [exemplo e uma tabela das técnicas](#live-video-over-lora) na seção em inglês, e
-[`include/libimage/lora.h`](include/libimage/lora.h) descreve cada função.
-[`example/lora_camera`](example/lora_camera) é um sistema completo: o firmware de
-duas placas Heltec WiFi LoRa 32 V3 e uma página que mostra a câmera.
+[`include/libimage/lora.h`](include/libimage/lora.h) descreve cada função. O driver do
+rádio, a câmera e a tela ficam por conta da sua aplicação.
 
 Os dois lados precisam da mesma versão e das mesmas opções, compiladas com
 `-ffp-contract=off` e sem `-ffast-math`, como fazem os arquivos de compilação deste

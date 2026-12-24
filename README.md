@@ -395,7 +395,7 @@ src/jfif/, src/frame/        .jpg output, frames, and COBS
 src/core/config.h, Kconfig   Parts that a build can leave out
 tests/                       Conformance, .jpg, format, option, frame, and Python tests; fuzzing
 test_apps/esp32_bench/       Time, memory, and energy on an ESP32
-python/libimage_wrapper.py   ctypes bindings
+python/                      ctypes bindings
 example/                     Usage example and BMP comparison tool
 ```
 

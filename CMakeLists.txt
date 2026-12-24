@@ -1,4 +1,4 @@
-# CMakeLists.txt -- ESP-IDF component for libimage JPEG codec
+# CMakeLists.txt -- ESP-IDF component for libimage
 #
 # Single-variant build: int32 codec with float Loeffler/Matrix references.
 
@@ -19,6 +19,20 @@ set(LIBIMAGE_SRCS
     "src/frame/frame.c"
     "src/frame/frame_v4.c"
     "src/jfif/jfif.c"
+    "src/lora/codec.c"
+    "src/lora/encoder.c"
+    "src/lora/loop_filter.c"
+    "src/lora/predict.c"
+    "src/lora/preset.c"
+    "src/lora/quantize.c"
+    "src/lora/range_coder.c"
+    "src/lora/rate.c"
+    "src/lora/reconstruct.c"
+    "src/lora/search.c"
+    "src/lora/squares_s3.c"
+    "src/lora/syntax.c"
+    "src/lora/tables.c"
+    "src/lora/transform.c"
     "src/pixels/colorspace.c"
     "src/pixels/read.c"
     "src/pixels/write.c"
@@ -38,5 +52,13 @@ foreach(option LOEFFLER MATRIX RDCT SILVEIRA IDENTITY LEGACY OPTIMAL_HUFFMAN PRO
         target_compile_definitions(${COMPONENT_LIB} PRIVATE LIMG_ENABLE_${option}=0)
     endif()
 endforeach()
+
+# Boards and computers must compute the same floats in the LoRa codec. It is always
+# built for speed; the compiler of ESP-IDF 4 crashes on it with if-conversion.
+target_compile_options(${COMPONENT_LIB} PRIVATE -ffp-contract=off)
+set(LIBIMAGE_LORA ${LIBIMAGE_SRCS})
+list(FILTER LIBIMAGE_LORA INCLUDE REGEX "^src/lora/")
+set_source_files_properties(${LIBIMAGE_LORA} PROPERTIES
+    COMPILE_OPTIONS "-O2;-fno-if-conversion;-fno-if-conversion2")
 
 target_link_libraries(${COMPONENT_LIB} PUBLIC m)

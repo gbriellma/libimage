@@ -1,6 +1,8 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -O2 -Iinclude -std=c11
-CPPFLAGS = -Iinclude -Isrc
+CPPFLAGS = -Iinclude -Isrc $(EXACT)
+# The LoRa encoder and decoder must compute the same floats on every machine.
+EXACT    = -ffp-contract=off
 
 SRC_DIR = src
 BIN_DIR = bin
@@ -18,7 +20,7 @@ PIC_OBJS = $(patsubst $(SRC_DIR)/%.c,$(PIC_DIR)/%.o,$(LIB_SRCS))
 HEADERS  = $(wildcard include/*.h include/*/*.h $(SRC_DIR)/*/*.h)
 
 # Suites that only need the library: tests/test_NAME.c
-SUITES   = validation literature jfif formats options frame_v4
+SUITES   = validation literature jfif formats options frame_v4 lora
 SUITE_BINS = $(SUITES:%=$(BIN_DIR)/test_%)
 INTEROP_BIN = $(BIN_DIR)/test_libjpeg
 BENCH    = test_apps/esp32_bench
@@ -80,16 +82,16 @@ $(RED_BIN): $(RED_SRC) $(LIB_SRCS) $(HEADERS)
 
 check-reduced: $(RED_BIN)
 	./$(RED_BIN)
-	@! nm $(RED_BIN) | grep -E 'dct_(loeffler|matrix|silveira|identity)|legacy_2d|optimal_huffman' || \
+	@! nm $(RED_BIN) | grep -E 'dct_(loeffler|matrix|silveira|identity)|legacy_2d|optimal_huffman| [Tt] lorai?_' || \
 		{ echo "[FAIL] parts left out are still linked"; exit 1; }
 	@echo "[ok] parts left out are not linked"
 
 # Every global symbol must carry a library prefix, and the shared library must
 # export only the public one, so that no other project can clash with it.
 check-symbols: $(LIBRARY) $(SHARED_LIB)
-	@! nm -g --defined-only $(LIBRARY) | awk 'NF == 3 && $$3 !~ /^(limgi?_|__odr_asan)/' | grep . || \
-		{ echo "[FAIL] symbols without the limg prefix"; exit 1; }
-	@! nm -D --defined-only $(SHARED_LIB) | awk '$$3 !~ /^(limg_|__odr_asan)/' | grep . || \
+	@! nm -g --defined-only $(LIBRARY) | awk 'NF == 3 && $$3 !~ /^(limgi?_|lorai?_|__odr_asan)/' | grep . || \
+		{ echo "[FAIL] symbols without the prefix of the library"; exit 1; }
+	@! nm -D --defined-only $(SHARED_LIB) | awk '$$3 !~ /^(limg_|lora_|__odr_asan)/' | grep . || \
 		{ echo "[FAIL] internal symbols exported"; exit 1; }
 	@echo "[ok] symbols are prefixed and only the public API is exported"
 
@@ -102,7 +104,7 @@ $(INTEROP_BIN): tests/test_libjpeg.c $(LIBRARY)
 
 # Damaged input for the decoders, for FUZZ_SECONDS. `make fuzz SEED=n` repeats a run.
 FUZZ_SECONDS = 20
-FUZZ_FLAGS   = -g -O1 -Iinclude -Isrc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all
+FUZZ_FLAGS   = -g -O1 $(CPPFLAGS) -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all
 
 fuzz: tests/fuzz.c $(LIB_SRCS) $(HEADERS)
 	@mkdir -p $(BIN_DIR)

@@ -22,5 +22,6 @@
 #include "libimage/jfif.h"
 #include "libimage/frame.h"
 #include "libimage/cobs.h"
+#include "libimage/lora.h"
 
 #endif /* LIBIMAGE_H */

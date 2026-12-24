@@ -1,0 +1,15 @@
+{
+  "name": "libimage",
+  "version": "3.1.0",
+  "description": "Image compression for microcontrollers: JPEG with fast approximate transforms, and live video over LoRa",
+  "keywords": ["jpeg", "image", "compression", "dct", "lora", "video", "esp32"],
+  "repository": {"type": "git", "url": "https://github.com/gbriellma/libimage.git"},
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "headers": "libimage.h",
+  "build": {
+    "flags": ["-ffp-contract=off"],
+    "libArchive": true
+  }
+}

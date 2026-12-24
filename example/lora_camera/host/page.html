@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Câmera por LoRa</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--ink:#191919;--mute:#5c5c5c;--line:#dedede;--soft:#f4f5f7;--blue:#257de0;--warn:#a13a00}
+@media(prefers-color-scheme:dark){:root{--bg:#181818;--ink:#efefef;--mute:#a8a8a8;--line:#3a3a3a;--soft:#242424;--blue:#6fb0ff;--warn:#ffae7a}}
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:20px 16px 32px}h1{font-size:1.3rem;margin:0 0 14px}
+form{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:10px}label{display:grid;gap:4px;color:var(--mute);font-size:.85rem}
+select,button{font:inherit;padding:8px 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:40px}
+button{cursor:pointer;font-weight:600}#go{background:#1b64be;border-color:#1b64be;color:#fff}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#state{min-height:1.5em;margin:0 0 12px;color:var(--mute)}#state.bad{color:var(--warn)}
+.two{display:grid;grid-template-columns:minmax(0,min(62vh,640px)) minmax(200px,1fr);gap:16px;align-items:start}figure{margin:0}canvas{display:block;width:100%;background:var(--soft);border-radius:6px}.px{aspect-ratio:1;image-rendering:auto}
+figcaption{margin-top:6px;color:var(--mute);font-size:.88rem}figcaption b{color:var(--ink)}
+dl{display:grid;grid-template-columns:repeat(2,1fr);gap:10px 14px;margin:0}dt{color:var(--mute);font-size:.8rem}dd{margin:0;font-size:1.12rem;font-weight:600;font-variant-numeric:tabular-nums}
+.chart{margin-top:18px}#delay{height:120px}
+@media(max-width:700px){.two{grid-template-columns:1fr}}
+</style></head><body><main>
+<h1>Câmera ao vivo por LoRa</h1>
+<form id="f">
+<label>Câmera<select id="source"><option value="far">Do outro PC</option><option value="near">Deste PC</option></select></label>
+<label id="whichbox" hidden>Dispositivo<select id="which"></select></label>
+<label>Rádio<select id="sf"><option value="5">SF5: melhor imagem</option><option value="7">SF7: maior alcance</option></select></label>
+<button id="go">Iniciar</button><button id="stop" type="button">Parar</button></form>
+<p id="state" role="status">Parado</p>
+<div class="two">
+<figure><canvas id="got" class="px" width="128" height="128"></canvas><figcaption><b>Recebida por LoRa</b>, 128x128 em tons de cinza</figcaption></figure>
+<div><dl><div><dt>Quadros por segundo</dt><dd id="fps">–</dd></div><div><dt>Atraso da câmera à tela</dt><dd id="delaynow">–</dd></div><div><dt>Qualidade (PSNR)</dt><dd id="psnr">–</dd></div><div><dt>Bytes por quadro</dt><dd id="bytes">–</dd></div><div><dt>Comprimir na placa</dt><dd id="encode">–</dd></div><div><dt>Sinal</dt><dd id="rssi">–</dd></div></dl></div>
+</div>
+<figure class="chart"><canvas id="delay"></canvas><figcaption><b>Atraso da câmera à tela</b>, em milissegundos, nos últimos 30 segundos</figcaption></figure>
+</main><script>
+const $=i=>document.getElementById(i),num=(v,n=0)=>v==null?"–":v.toLocaleString("pt-BR",{minimumFractionDigits:n,maximumFractionDigits:n});
+const post=async(u,b)=>{const r=await fetch(u,{method:"POST",headers:{"X-Lora":"1"},body:b});if(!r.ok)throw new Error(r.status===409?"A transmissão anterior ainda está terminando. Tente de novo em alguns segundos.":"O programa recusou o pedido ("+r.status+").")};
+let delays=[],mean={},stream=null,ticker=null,busy=false;
+function paint(c,p){const x=c.getContext("2d"),m=x.createImageData(128,128);for(let i=0;i<p.length;i++){m.data[4*i]=m.data[4*i+1]=m.data[4*i+2]=p[i];m.data[4*i+3]=255}x.putImageData(m,0,0)}
+function smooth(k,v){if(v==null)return mean[k];return mean[k]=mean[k]==null?v:mean[k]*.9+v*.1}
+function chart(){const c=$("delay"),r=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight,s=getComputedStyle(document.documentElement);if(c.width!==Math.round(w*r)){c.width=w*r;c.height=h*r}
+ const x=c.getContext("2d");x.setTransform(r,0,0,r,0,0);x.clearRect(0,0,w,h);const now=performance.now();delays=delays.filter(d=>now-d[0]<30000);
+ const top=Math.max(1000,Math.ceil(Math.max(0,...delays.map(d=>d[1]))/500)*500),Y=v=>h-6-(h-20)*v/top;x.font="11px system-ui";x.lineWidth=1;
+ for(const v of[0,top/2,top]){x.strokeStyle=s.getPropertyValue("--line");x.beginPath();x.moveTo(46,Y(v));x.lineTo(w-6,Y(v));x.stroke();x.fillStyle=s.getPropertyValue("--mute");x.textAlign="right";x.fillText(num(v),40,Y(v)+4)}
+ x.strokeStyle=s.getPropertyValue("--blue");x.lineWidth=2;x.beginPath();delays.forEach((d,i)=>{const X=w-6-(w-52)*(now-d[0])/30000;i?x.lineTo(X,Y(d[1])):x.moveTo(X,Y(d[1]))});x.stroke()}
+async function watch(){let after=0;for(;;){try{
+ const b=new Uint8Array(await(await fetch("/frame?after="+after)).arrayBuffer()),i=b.indexOf(10),d=JSON.parse(new TextDecoder().decode(b.subarray(0,i)));
+ const e=$("state");e.textContent=d.state[0].toUpperCase()+d.state.slice(1)+(d.breaks?`. Religou ${d.breaks} ${d.breaks>1?"vezes":"vez"}`:"")+(d.wrong?`. ${d.wrong} quadros diferentes da placa`:"");e.className=/^parado: |de novo/.test(d.state)?"bad":"";
+ $("go").disabled=d.on||busy;$("stop").disabled=!d.on;if(!d.on&&!busy&&stream)camera(false);
+ if(d.k!=null){after=d.k;const p=b.subarray(i+1,i+16385);paint($("got"),p);
+  smooth("psnr",d.psnr);
+  $("fps").textContent=num(d.fps,1);$("psnr").textContent=num(mean.psnr,1)+" dB";$("bytes").textContent=num(smooth("bytes",d.bytes));$("encode").textContent=num(smooth("encode",d.encode))+" ms";$("rssi").textContent=num(d.rssi)+" dBm";
+  if(d.delay!=null){delays.push([performance.now(),d.delay]);$("delaynow").textContent=num(smooth("delay",d.delay))+" ms"}chart()}
+ }catch(x){$("state").textContent="O programa live_camera.py não está respondendo";$("state").className="bad";if(stream)camera(false);await new Promise(r=>setTimeout(r,1000))}}}
+async function camera(on){if(ticker){ticker.terminate();ticker=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}if(!on)return;
+ stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{width:{ideal:640},height:{ideal:480},...($("which").value?{deviceId:{exact:$("which").value}}:{})}});
+ const v=document.createElement("video");v.muted=true;v.playsInline=true;v.srcObject=stream;await v.play();
+ const now=stream.getVideoTracks()[0].getSettings().deviceId,l=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput");$("which").replaceChildren(...l.map(d=>new Option(d.label||"Câmera",d.deviceId,false,d.deviceId===now)));$("whichbox").hidden=l.length<2;
+ const c=document.createElement("canvas");c.width=c.height=128;const x=c.getContext("2d",{willReadFrequently:true});x.imageSmoothingQuality="high";let sending=0;
+ ticker=new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),50)"])));      // a page's own timers slow down when it is hidden
+ ticker.onmessage=()=>{if(sending>1||!v.videoWidth)return;const n=Math.min(v.videoWidth,v.videoHeight);x.drawImage(v,(v.videoWidth-n)/2,(v.videoHeight-n)/2,n,n,0,0,128,128);const p=x.getImageData(0,0,128,128).data,g=new Uint8Array(16384);
+  for(let i=0;i<16384;i++)g[i]=.299*p[4*i]+.587*p[4*i+1]+.114*p[4*i+2]+.5;sending++;post("/camera",g).catch(()=>{}).finally(()=>sending--)}}
+$("f").onsubmit=async e=>{e.preventDefault();busy=true;$("go").disabled=true;mean={};delays=[];try{await camera($("source").value==="near");await post("/start",JSON.stringify({source:$("source").value,sf:+$("sf").value}))}
+ catch(x){camera(false);alert(x.name==="NotAllowedError"?"O navegador não deixou usar a câmera. Permita o acesso e tente de novo.":x.name==="NotFoundError"?"Nenhuma câmera encontrada neste PC.":x.message)}finally{busy=false}};
+$("stop").onclick=()=>{camera(false);post("/stop","").catch(()=>{})};addEventListener("resize",chart);watch();
+</script></body></html>

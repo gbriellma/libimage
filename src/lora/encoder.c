@@ -112,7 +112,7 @@ LORAI_HOT static void try_inter(work_t *k, const block_t *b, float base)
     }
     if (e < 256 * v->step * v->step * 0.01f) return;
     base += v->lambda * cost(v, X_CODED + near, 1);
-    int prune = v->c.tool[LORA_PRUNE], held = 64, count;
+    int prune = set & 2 ? v->c.tool[LORA_PRUNE] : 0, held = 64;
     /* 8x8 first: what it leaves says whether the others are worth trying */
     for (int turn = 0; turn < 3; turn++) {
         int t = turn == 0 ? 1 : turn == 1 ? 2 : 0;
@@ -132,10 +132,11 @@ LORAI_HOT static void try_inter(work_t *k, const block_t *b, float base)
             for (int r = 0; r < n4; r++) memset(q + 5 * r, on, (size_t)n4);
         }
         if (t == 1) {
-            count = 0;
-            for (int i = 0; i < 256; i++) count += levels[i] != 0;
-            held = j >= k->best ? 64 : count;
             if (!any) held = 0;
+            else if (j < k->best) { /* otherwise it stopped before the end, and not all levels are there */
+                held = 0;
+                for (int i = 0; i < 256; i++) held += levels[i] != 0;
+            }
         }
         if (j >= k->best || !any) continue;
         k->best = j;

@@ -29,7 +29,7 @@ extern "C" {
 enum {
     LORA_SIZES,     /* transforms allowed, bits: 1 = 4x4, 2 = 8x8, 4 = 16x16 */
     LORA_FULL,      /* 1: intra modes tried in full; 0: only the closest one */
-    LORA_RATES,     /* 1: probabilities are the mean of a fast and a slow estimate; 2: slower fast one; 3: faster slow one */
+    LORA_RATES,     /* 1: probabilities are the mean of a fast and a slow estimate; 2: slower fast one; 3: faster slow one. Only with LORA_MIX 0 */
     LORA_CONTEXT,   /* 1: significance also looks at the two coefficients before */
     LORA_QUARTER,   /* 1: motion in quarters of a pixel */
     LORA_TAPS,      /* 2, 4 or 6: length of the interpolation filter; 5: a softer one of 4 */
@@ -104,7 +104,7 @@ LIMG_API int lora_encode(lora_codec_t *codec, const uint8_t *pixels, int intra, 
 /* Chooses the step of each frame for a radio that takes "budget" bytes per
  * frame. "queued", in each call, is how many bytes still wait to be sent; it
  * should stay around "target". No frame is below "floor" dB, unless three tries
- * are not enough. */
+ * are not enough or one of them did not fit in "capacity". */
 typedef struct {
     float budget, target, floor;
     float horizon;                  /* frames in which the queue goes back to the target */

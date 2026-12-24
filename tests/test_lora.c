@@ -231,6 +231,25 @@ static int transfer(int count, int loss, int *again)
     return right && arrived == count;
 }
 
+/* Without the 8x8 transform there is nothing to judge the 16x16 one by, so it must be tried. */
+static void test_sizes(void)
+{
+    static uint8_t px[32 * 32], out[4096];
+    lora_config_t config;
+    lora_info_t info;
+    lora_default_config(&config);
+    config.tool[LORA_SIZES] = 1 | 4;
+    lora_codec_t *codec = lora_open(&config, 32, 32);
+    if (!codec) abort();
+    g_seed = 5;
+    for (int i = 0; i < 32 * 32; i++) px[i] = (uint8_t)(next_random() % 250);
+    int first = lora_encode(codec, px, 0, 12, out, sizeof(out), NULL);
+    for (int i = 0; i < 32 * 32; i++) px[i] = (uint8_t)(px[i] + 4);
+    int second = lora_encode(codec, px, 0, 12, out, sizeof(out), &info);
+    CHECK(first > 0 && second > 0 && info.size16 > 0, "16x16 is used when 8x8 is not allowed (%d blocks)", (int)info.size16);
+    lora_close(codec);
+}
+
 static void test_link(void)
 {
     static const int losses[] = {0, 5, 20, 50};
@@ -296,6 +315,7 @@ int main(void)
     make_world();
     test_codec();
     test_options();
+    test_sizes();
     test_link();
     printf(g_failures ? "\n%d checks failed\n" : "\nAll checks passed\n", g_failures);
     return g_failures != 0;
